@@ -21,8 +21,9 @@
   const addDays = (iso, n) => { const d = C.isoToUTC(iso); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const MONEY_KEYS = ['credit', 'recv', 'cheq', 'gpay', 'fpay', 'cash'];
   const isBoss = () => S.user && (S.user.role === 'admin' || S.user.role === 'manager');
+  const isGodown = () => S.user && S.user.role === 'godown';
   const statusTxt = s => t({ draft: 'Draft', submitted: 'Submitted', approved: 'Approved' }[s] || s || '');
-  const roleTxt = r => t({ admin: 'Admin', manager: 'Manager', salesman: 'Salesman' }[r] || r || '');
+  const roleTxt = r => t({ admin: 'Admin', manager: 'Manager', salesman: 'Salesman', godown: 'Godown' }[r] || r || '');
 
   /* ---------------- app state ---------------- */
   const S = {
@@ -90,11 +91,19 @@
       const der = {}; (m.derived || []).forEach(d => der[d.date + '|' + d.sid] = d);
       Object.assign(der, extra.derived || {});
       const daily = {}; (m.daily || []).forEach(d => daily[d.date + '|' + d.sid] = d);
+      const gd = {}; (m.godown || []).forEach(g => gd[g.date + '|' + g.sid] = g);
+      Object.assign(gd, extra.godown || {});
       Object.entries(extra.daily || {}).forEach(([k, v]) => { daily[k] = Object.assign({}, daily[k] || {}, v, { f: Object.assign({}, (daily[k] || {}).f, v.f) }); });
-      new Set([...Object.keys(der), ...Object.keys(daily)]).forEach(k => {
+      new Set([...Object.keys(der), ...Object.keys(daily), ...Object.keys(gd)]).forEach(k => {
         if (!k.startsWith(m.ym)) return;
         const [date, sid] = k.split('|');
         const e = effective(daily[k] && daily[k].f, der[k]);
+        const g = gd[k];
+        if (g) {                     // godown keeper's return / damage is final
+          e.rtn = String(g.rtn); e.rtnGodown = true;
+          if (g.dmg7) e.dmg7 = String(g.dmg7); else delete e.dmg7;
+          if (g.dmg416) e.dmg416 = String(g.dmg416); else delete e.dmg416;
+        }
         if (Object.keys(e).length) (M.entries[sid] = M.entries[sid] || {})[date] = e;
       });
       (m.balances || []).forEach(b => M.balances[b.sid] = { opening: b.opening, adj: b.adj || [] });
@@ -154,7 +163,7 @@
     const fails = (e.detail || []).filter(r => !r.ok);
     if (fails.length) toast(t('Sync problem: {err}', { err: tErr(fails[0].error) }), 4000);
     Object.keys(S.months).forEach(k => S.months[k].fromCache = true);
-    const editing = ['bill', 'loading', 'settings', 'purchase', 'sheet'].includes(S.view);   // never wipe a form in progress
+    const editing = ['bill', 'loading', 'returns', 'settings', 'purchase', 'sheet'].includes(S.view);   // never wipe a form in progress
     if (!editing && !document.querySelector('.scrim') && !document.activeElement.matches('input,select,textarea')) route(true);
   });
   function bindLang(id) { const s = $('#' + id); if (s) s.onchange = e => { I.setLang(e.target.value); start(); }; }
@@ -229,14 +238,17 @@
     ['bill', 'New bill', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
     ['shops', 'Shops', '<path d="M4 10l2-6h12l2 6v10H4zM4 10h16M10 20v-6h4v6" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
     ['history', 'History', '<path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="1.8"/>']];
-  const BOSS_TABS = [['dash', 'Dashboard'], ['loading', 'Loading'], ['sheet', 'Salesman sheet'], ['bills', 'Bills'], ['shops', 'Shops'], ['purchase', 'Purchase & stock'], ['settings', 'Settings']];
+  const GODOWN_TABS = [['loading', 'Loading', '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
+    ['returns', 'Return', '<path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
+    ['stock', 'Stock', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="1.8"/>']];
+  const BOSS_TABS = [['dash', 'Dashboard'], ['loading', 'Loading'], ['returns', 'Return'], ['sheet', 'Salesman sheet'], ['bills', 'Bills'], ['shops', 'Shops'], ['purchase', 'Purchase & stock'], ['settings', 'Settings']];
   function renderShell() {
     const boss = isBoss();
     app.innerHTML = `<header class="top"><div class="brand"><b>${esc(BRAND)}</b><span>${esc(S.user ? S.user.name : '')} · ${esc(S.user ? roleTxt(S.user.role) : '')}</span></div>
       <button class="chip" id="sync"><i class="dot"></i><span>Online</span></button><button class="iconbtn" id="menu" aria-label="${t('Menu')}">☰</button></header>
       ${boss ? `<nav class="tabs">${BOSS_TABS.map(x => `<button data-v="${x[0]}">${t(x[1])}</button>`).join('')}</nav>` : ''}
       <main id="view"></main>
-      ${boss ? '' : `<nav class="bnav">${SALES_TABS.map(x => `<button data-v="${x[0]}"><svg viewBox="0 0 24 24">${x[2]}</svg>${t(x[1])}</button>`).join('')}</nav>`}`;
+      ${boss ? '' : `<nav class="bnav">${(isGodown() ? GODOWN_TABS : SALES_TABS).map(x => `<button data-v="${x[0]}"><svg viewBox="0 0 24 24">${x[2]}</svg>${t(x[1])}</button>`).join('')}</nav>`}`;
     $$('[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
     $('#sync').onclick = showQueue;
     $('#menu').onclick = showMenu;
@@ -285,9 +297,10 @@
     if (!S.user) return;
     if (!$('#view')) renderShell();
     const boss = isBoss();
-    if (!S.view) S.view = boss ? 'dash' : 'today';
+    const views = boss ? BOSS : isGodown() ? GODOWN : SALES;
+    if (!S.view || !views[S.view]) S.view = boss ? 'dash' : isGodown() ? 'loading' : 'today';
     $$('[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
-    const fn = (boss ? BOSS : SALES)[S.view] || (boss ? BOSS.dash : SALES.today);
+    const fn = views[S.view];
     Promise.resolve(fn(soft)).catch(e => { console.error(e); $('#view').innerHTML = `<div class="banner red">${esc(errMsg(e))}</div>`; });
   }
 
@@ -370,7 +383,11 @@
     const L = ((m.loading || []).find(r => r.date === date && r.sid === sid) || {}).data || null;
     const statusPill = `<span class="pill ${cur.status}">${statusTxt(cur.status)}</span>${q && q.pending ? ` <span class="pill submitted">${t('sync pending')}</span>` : ''}`;
     const ds = $('#dstat'); if (ds) ds.innerHTML = statusPill;
-    const FIELD = (k, label, hint) => `<label class="f">${label}${hint ? ` <span class="tiny">${hint}</span>` : ''}<input data-k="${k}" inputmode="decimal" value="${esc(cur.f[k] ?? '')}" ${locked ? 'disabled' : ''}></label>`;
+    const G = (m.godown || []).find(g => g.date === date && g.sid === sid) || null;
+    const GKEYS = { rtn: G && String(G.rtn), dmg7: G && (G.dmg7 ? String(G.dmg7) : ''), dmg416: G && (G.dmg416 ? String(G.dmg416) : '') };
+    const FIELD = (k, label, hint) => G && k in GKEYS
+      ? `<label class="f">${label} <span class="tiny">${t('from godown')}</span><input value="${esc(GKEYS[k])}" disabled></label>`
+      : `<label class="f">${label}${hint ? ` <span class="tiny">${hint}</span>` : ''}<input data-k="${k}" inputmode="decimal" value="${esc(cur.f[k] ?? '')}" ${locked ? 'disabled' : ''}></label>`;
     const loadRows = L ? master.slots.map((s, i) => ({ s, c: C.num(L.c && L.c[i]) })).filter(x => x.c) : [];
     const loose = L ? C.GROUPS.filter(g => C.num(L.loose && L.loose[g.id])).map(g => `${g.name}: ${C.num(L.loose[g.id])} pcs`) : [];
     box.innerHTML = `
@@ -386,6 +403,7 @@
         <div class="list">${pays.length ? pays.map(p => `<div class="row" data-pay="${esc(p.id)}"><div class="main"><b>${esc(p.shop)}</b><small>${esc(modeTxt(p.mode))}${p.status === 'cancelled' ? ` · <span class="neg">${t('Cancelled')}</span>` : ''}${p.pending ? ` · <span class="neg">${t('sync pending')}</span>` : ''}</small></div><div class="amt">${money(p.amount)}</div></div>`).join('') : `<p class="empty" style="padding:8px">${t('No old credit collected today.')}</p>`}</div>
       </div>
       <div class="card"><h3>${t("Day's account")}</h3>
+        ${G ? `<p class="banner" style="margin:0 0 10px">${t('Godown entered the return: {pcs} pcs back, {dmg} pcs damaged. RTN / DMG come from there.', { pcs: fmt(G.rtnPcs), dmg: fmt(G.dmgPcs) })}${boss ? ' ' + t('To change it, use the Return tab.') : ''}</p>` : ''}
         <div class="fields">${FIELD('prs', 'PRS', t("(yesterday's return)"))}${FIELD('rtn', 'RTN', t("(today's return)"))}${FIELD('e20', t('20/- packets'))}${FIELD('dmg7', t('DMG ₹7 pcs'))}${FIELD('dmg416', t('DMG ₹4.16 pcs'))}${FIELD('diffr', t('DIFFR ₹'))}${FIELD('exp', t('Expenses (EXP) ₹'))}${FIELD('claims', t('CLAIMS ₹'))}${boss ? FIELD('adj', t('ADJ (−) ₹')) : ''}</div>
         <details class="more" ${MONEY_KEYS.some(k => !C.blank(cur.f[k])) ? 'open' : ''}><summary>${t('Money without a bill (if any)')}</summary>
           <p class="tiny" style="margin:2px 0 8px">${t('Money from bills and credit collected is added automatically. Write here only what has no bill in the app.')}</p>
@@ -761,7 +779,7 @@
     qOps('saveLoading', p => p.date === date).forEach(o => day[o.payload.sid] = { c: o.payload.c, loose: o.payload.loose });
     const slots = master.slots.map((s, i) => ({ s, i })).filter(x => x.s.label);
     const sms = S.salesmen;
-    let h = `<div class="tw"><table class="g" id="lg"><thead><tr><th class="stick" style="text-align:left">${t('Salesman')}</th>${slots.map(({ s }) => `<th><span class="sw" style="background:#${esc(s.color || 'DDD')}"></span>${esc(s.label)}</th>`).join('')}${C.GROUPS.map(g => `<th title="${t('Loose pieces')}">${g.name} pcs</th>`).join('')}<th class="n">Ctn</th><th class="n">${t('Value')}</th></tr></thead><tbody>`;
+    let h = `<div class="tw"><table class="g ${isGodown() ? 'nomoney' : ''}" id="lg"><thead><tr><th class="stick" style="text-align:left">${t('Salesman')}</th>${slots.map(({ s }) => `<th><span class="sw" style="background:#${esc(s.color || 'DDD')}"></span>${esc(s.label)}</th>`).join('')}${C.GROUPS.map(g => `<th title="${t('Loose pieces')}">${g.name} pcs</th>`).join('')}<th class="n">Ctn</th><th class="n val">${t('Value')}</th></tr></thead><tbody>`;
     sms.forEach(s => {
       const L = day[s.id] || {};
       h += `<tr data-sid="${s.id}"><td class="l stick">${esc(s.name)}</td>${slots.map(({ i }) => `<td style="padding:0"><input class="ci" inputmode="decimal" data-i="${i}" value="${esc((L.c || [])[i] || '')}"></td>`).join('')}${C.GROUPS.map(g => `<td style="padding:0"><input class="ci" inputmode="numeric" data-g="${g.id}" value="${esc((L.loose || {})[g.id] || '')}"></td>`).join('')}<td class="n" data-o="ctn"></td><td class="n" data-o="val"></td></tr>`;
@@ -769,6 +787,10 @@
     h += `</tbody><tfoot><tr><td class="stick">${t('Total')}</td>${slots.map(({ i }) => `<td class="n" data-t="${i}"></td>`).join('')}${C.GROUPS.map(g => `<td class="n" data-t="${g.id}"></td>`).join('')}<td class="n" data-t="ctn"></td><td class="n" data-t="val"></td></tr></tfoot></table></div>
       <p class="tiny">${t("Every change saves itself and shows on the salesman's phone right away.")}</p>`;
     $('#lb').innerHTML = sms.length ? h : `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`;
+    if (!isBoss()) {             // godown: an approved day is locked
+      const appr = new Set((m.daily || []).filter(d => d.date === date && d.status === 'approved').map(d => d.sid));
+      $$('#lg tbody tr').forEach(tr => { if (appr.has(tr.dataset.sid)) { $$('input', tr).forEach(i => i.disabled = true); tr.title = t('Approved — only the manager can change it'); } });
+    }
     const rowData = tr => { const c = new Array(C.SLOT_COUNT).fill(''); $$('input[data-i]', tr).forEach(inp => c[+inp.dataset.i] = inp.value.trim()); const loose = {}; $$('input[data-g]', tr).forEach(inp => loose[inp.dataset.g] = inp.value.trim()); return { c, loose }; };
     const totals = () => {
       const tc = {}, tl = {}; let tctn = 0, tval = 0;
@@ -873,7 +895,7 @@
     const mb = monthBar('pm', ym, n => go('purchase', { ym: n }), `<span class="sp"></span><button class="btn sm" id="pman">+ ${t('Manual bill')}</button><button class="btn sm primary" id="ppdf">+ ${t('Invoice PDF')}</button><input type="file" id="pfile" accept="application/pdf,.pdf" multiple hidden>`);
     v.innerHTML = `<div class="view"><h2>${t('Purchase & stock')}</h2>${mb.html}<div id="pb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     mb.bind();
-    const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, false)]);
+    const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, true)]);
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
     $('#ppdf').onclick = () => $('#pfile').click();
     $('#pman').onclick = () => manualPurchase(ym, master);
@@ -896,16 +918,10 @@
         } catch (err) { console.error(err); toast(f.name + ': ' + errMsg(err), 4000); }
       }
     };
-    const pur = new Array(C.SLOT_COUNT).fill(0), lod = new Array(C.SLOT_COUNT).fill(0);
-    list.forEach(b => { if (b.direct) return; (b.items || []).forEach(it => { if (it.slot >= 0) pur[it.slot] += C.num(it.ctn); }); });
-    (m.loading || []).forEach(r => (r.data.c || []).forEach((x, i) => lod[i] += C.num(x)));
-    const srows = master.slots.map((s, i) => ({ s, i })).filter(x => pur[x.i] || lod[x.i]);
     const tot = list.reduce((a, b) => a + C.num(b.total), 0), ctn = list.reduce((a, b) => a + (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0), 0);
     $('#pb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Bills')}</span><b>${list.length}</b></div><div class="stat"><span>${t('Cartons')}</span><b>${fmt(ctn)}</b></div><div class="stat hl"><span>${t('Purchase total')}</span><b>${money(tot)}</b></div></div>
       <div class="card"><div class="list">${list.sort((a, b) => b.date.localeCompare(a.date)).map(b => `<div class="row" data-id="${esc(b.id)}"><div class="main"><b>${esc(b.supplier)} · ${esc(b.billNo)}</b><small>${esc(b.date)} · ${fmt((b.items || []).reduce((x, it) => x + C.num(it.ctn), 0))} ctn${b.direct ? ' · ' + t('direct dispatch') : ''}${(b.items || []).some(it => !(it.slot >= 0)) ? ` · <span class="neg">${t('column not set')}</span>` : ''}</small></div><div class="amt">${money(C.num(b.total))}</div></div>`).join('') || `<p class="empty">${t('No purchase this month')}</p>`}</div></div>
-      ${srows.length ? `<h3>${t('Stock: received this month vs loaded')}</h3><div class="tw" style="max-height:none"><table class="g"><thead><tr><th class="stick" style="text-align:left">${t('Product')}</th>${srows.map(x => `<th>${esc(x.s.label)}</th>`).join('')}</tr></thead><tbody>
-        <tr><td class="l stick">${t('Received (godown)')}</td>${srows.map(x => `<td class="n">${fmtZ(pur[x.i], 1).replace(/\.0$/, '')}</td>`).join('')}</tr><tr><td class="l stick">${t('Loading')}</td>${srows.map(x => `<td class="n">${fmtZ(lod[x.i], 1).replace(/\.0$/, '')}</td>`).join('')}</tr></tbody>
-        <tfoot><tr><td class="stick">${t('Difference')}</td>${srows.map(x => { const d = pur[x.i] - lod[x.i]; return `<td class="n ${d < 0 ? 'neg' : ''}">${fmt(d, 1).replace(/\.0$/, '')}</td>`; }).join('')}</tr></tfoot></table></div>` : ''}`;
+      <h3>${t('Stock this month')}</h3>${stockTable(master, list, m)}`;
     $$('#pb [data-id]').forEach(r => r.onclick = () => editPurchase(list.find(b => b.id === r.dataset.id), master, true));
   };
   /** A PDF that has no readable text (a photo scanned to PDF) or an unknown layout → offer the manual bill */
@@ -1067,10 +1083,10 @@
     $('#uadd').onclick = () => userForm({ role: 'salesman', active: true, order: users.reduce((m, x) => Math.max(m, +x.order || 0), 0) + 1 });
   }
   function userForm(u) {
-    sheet(`<h3>${u.id ? t('Edit user') : t('New user')}</h3><div class="grid2"><label class="f">${t('Name')}<input id="un" value="${esc(u.name || '')}"></label><label class="f">${t('Role')}<select id="ur">${['salesman', 'manager', 'admin'].map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${roleTxt(r)}</option>`).join('')}</select></label>
+    sheet(`<h3>${u.id ? t('Edit user') : t('New user')}</h3><div class="grid2"><label class="f">${t('Name')}<input id="un" value="${esc(u.name || '')}"></label><label class="f">${t('Role')}<select id="ur">${['salesman', 'godown', 'manager', 'admin'].map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${roleTxt(r)}</option>`).join('')}</select></label>
       <label class="f">${t('Mobile')}<input id="up" inputmode="tel" value="${esc(u.phone || '')}"></label><label class="f">${t('Salesman no. (used in bill no.)')}<input id="uo" inputmode="numeric" value="${esc(u.order ?? '')}"></label>
       <label class="f">${u.id ? t('New PIN (blank = same)') : t('PIN (4–6 digits)')}<input id="upin" inputmode="numeric" maxlength="6"></label><label class="f" style="flex-direction:row;align-items:center;gap:8px;margin-top:22px"><input type="checkbox" id="ua" style="width:auto" ${u.active !== false ? 'checked' : ''}> ${t('Active')}</label></div>
-      <p class="tiny">${t('Manager: can see, edit and approve everything except users. Salesman: only own work.')}</p><p class="err" id="uerr"></p>
+      <p class="tiny">${t('Manager: can see, edit and approve everything except users. Salesman: only own work.')} ${t('Godown: loading, evening return / damage and stock — no money.')}</p><p class="err" id="uerr"></p>
       <div class="acts"><button class="btn" data-close>${t('Cancel')}</button><button class="btn primary" id="us">${t('Save')}</button></div>`, (el, close) => {
       $('#us', el).onclick = async () => {
         const x = { id: u.id, name: $('#un', el).value.trim(), role: $('#ur', el).value, phone: $('#up', el).value.trim(), order: +$('#uo', el).value || 0, active: $('#ua', el).checked };
@@ -1096,6 +1112,127 @@
     } catch (e) { console.error(e); toast(t('Export failed: {err}', { err: errMsg(e) }), 4000); }
     finally { btn.disabled = false; btn.textContent = t('Export {month} Excel', { month: monthName(ym) }); }
   }
+
+  /* ============================================================
+     GODOWN KEEPER — loading, evening return/damage, stock
+     (admin / manager see the same Return screen, with ₹)
+     ============================================================ */
+  const GODOWN = {};
+  GODOWN.loading = BOSS.loading;
+  const slotPcs = (sl, c, p) => C.num(c) * (+sl.pcs || 0) + C.num(p);
+  function godownFor(m, date, sid) {
+    const ops = qOps('saveGodown', p => p.date === date && p.sid === sid);
+    if (ops.length) { const p = ops[ops.length - 1].payload; return { rows: p.rows || [], note: p.note || '', pending: true }; }
+    return (m.godown || []).find(g => g.date === date && g.sid === sid) || null;
+  }
+  function loadingFor(m, date, sid) {
+    const ops = qOps('saveLoading', p => p.date === date && p.sid === sid);
+    if (ops.length) { const p = ops[ops.length - 1].payload; return { c: p.c || [], loose: p.loose || {} }; }
+    return ((m.loading || []).find(r => r.date === date && r.sid === sid) || {}).data || null;
+  }
+
+  BOSS.returns = GODOWN.returns = async function () {
+    const v = $('#view');
+    const date = S.opts.date || S.date; S.date = date;
+    const ym = date.slice(0, 7);
+    v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Return')}</h2><span class="sp"></span><button class="btn sm" id="rp">‹</button><input type="date" id="rd" value="${date}" style="width:auto"><button class="btn sm" id="rn">›</button></div><div id="rb"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    $('#rp').onclick = () => go('returns', { date: addDays(date, -1) }); $('#rn').onclick = () => go('returns', { date: addDays(date, 1) });
+    $('#rd').onchange = e => e.target.value && go('returns', { date: e.target.value });
+    const m = await bossMonth(ym, true);
+    if (S.view !== 'returns' || S.date !== date) return;
+    const master = (m.master && m.master.master) || S.master || C.defaultMaster();
+    const sms = S.salesmen || [];
+    if (!sms.length) { $('#rb').innerHTML = `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`; return; }
+    const pick = [S.opts.sid, S.retSid].find(id => id && sms.some(x => x.id === id)) || (sms.find(x => loadingFor(m, date, x.id)) || sms[0]).id;
+    const sid = S.retSid = pick;
+    const statusOf = id => ((m.daily || []).find(d => d.date === date && d.sid === id) || {}).status;
+    const L = loadingFor(m, date, sid), G = godownFor(m, date, sid);
+    const locked = statusOf(sid) === 'approved' && !isBoss();
+    const boss = isBoss();
+    const rs = {}; ((G && G.rows) || []).forEach(r => rs[r.slot] = { rc: r.rc || '', rp: r.rp || '', dp: r.dp || '' });
+    let note = (G && G.note) || '', showAll = false;
+    const loadedC = i => C.num(L && L.c && L.c[i]);
+    const looseOf = g => C.num(L && L.loose && L.loose[g]);
+    const slots = master.slots.map((sl, i) => ({ sl, i })).filter(x => x.sl.label && x.sl.pcs > 0);
+    const picker = sms.map(x => { const g = godownFor(m, date, x.id), l = loadingFor(m, date, x.id);
+      return `<button data-sid="${esc(x.id)}" class="${x.id === sid ? 'on' : ''} ${g ? 'done' : ''}">${esc(x.name)}<small>${g ? '✓ ' + t('Return done') : l ? t('Loaded') : t('No loading')}</small></button>`; }).join('');
+    const looseTxt = L ? C.GROUPS.filter(g => looseOf(g.id)).map(g => `${g.name}: ${looseOf(g.id)} pcs`).join(' · ') : '';
+    $('#rb').innerHTML = `<div class="smpick" id="smp">${picker}</div>
+      ${locked ? `<div class="banner">${t('Approved — only the manager can change it')}</div>` : ''}
+      <div class="card"><h3>${esc(smName(sid))} <span class="sp"></span><label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rall" style="width:auto"> ${t('Show all products')}</label></h3>
+        ${looseTxt ? `<p class="tiny" style="margin:-4px 0 6px">${t('Loose pcs loaded')}: ${esc(looseTxt)}</p>` : ''}
+        <div class="rhead"><span>${t('Product')}</span><span>${t('Went')}</span><span>${t('Back ctn')}</span><span>${t('Back pcs')}</span><span>${t('Damage pcs')}</span></div>
+        <div id="rlist"></div>
+        <label class="f" style="margin-top:10px">${t('Note')}<input id="rnote" value="${esc(note)}" ${locked ? 'disabled' : ''} placeholder="${t('e.g. 2 packets torn')}"></label>
+        <div id="rsum" class="tiny" style="margin-top:10px"></div>
+        <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="rsave" ${locked ? 'disabled' : ''}>${t('Save')}</button><button class="btn primary" id="rnext" ${locked ? 'disabled' : ''}>${t('Save & next salesman')}</button></div>
+      </div>`;
+    $$('#smp button').forEach(b => b.onclick = () => go('returns', { date, sid: b.dataset.sid }));
+    if (G && G.pending) $('#rsum').insertAdjacentHTML('beforebegin', `<p class="tiny neg">${t('sync pending')}</p>`);
+    const rowHas = i => rs[i] && (C.num(rs[i].rc) || C.num(rs[i].rp) || C.num(rs[i].dp));
+    const over = x => { const r = rs[x.i]; if (!r) return false; const back = slotPcs(x.sl, r.rc, r.rp) + C.num(r.dp); return back > loadedC(x.i) * x.sl.pcs && !looseOf(x.sl.group); };
+    const sum = () => {
+      let rp = 0, dp = 0, rtn = 0, d7 = 0, d416 = 0, overN = 0;
+      slots.forEach(x => { const r = rs[x.i]; if (!r) return; const q = slotPcs(x.sl, r.rc, r.rp), d = C.num(r.dp), rate = rateOf(master, x.i);
+        rp += q; dp += d; rtn += q * rate; if (x.sl.group === 'AU') d7 += d; else if (x.sl.group === 'AS') d416 += d; else rtn += d * rate; if (over(x)) overN++; });
+      $('#rsum').innerHTML = `${t('Back')}: <b>${fmt(rp)} pcs</b> · ${t('Damage')}: <b>${fmt(dp)} pcs</b>` +
+        (boss ? ` · RTN <b>${money(r2(rtn))}</b>${d7 ? ` · DMG ₹7: ${fmt(d7)} pcs` : ''}${d416 ? ` · DMG ₹4.16: ${fmt(d416)} pcs` : ''}` : '') +
+        (overN ? `<br><span class="neg">${t('{n} products: more came back than went out — check once.', { n: overN })}</span>` : '');
+    };
+    const draw = () => {
+      const vis = slots.filter(x => showAll || loadedC(x.i) || rowHas(x.i));
+      $('#rlist').innerHTML = vis.map(x => { const r = rs[x.i] || {};
+        return `<div class="rprod ${rowHas(x.i) ? 'has' : ''} ${over(x) ? 'over' : ''}" data-i="${x.i}"><div class="nm"><b>${esc(x.sl.label)}</b><small>${x.sl.pcs} pcs/ctn</small></div><div class="gone">${fmtZ(loadedC(x.i), 1).replace(/\.0$/, '')}</div>
+          <input data-f="rc" inputmode="decimal" value="${esc(r.rc || '')}" ${locked ? 'disabled' : ''} aria-label="${t('Back ctn')}"><input data-f="rp" inputmode="numeric" value="${esc(r.rp || '')}" ${locked ? 'disabled' : ''} aria-label="${t('Back pcs')}"><input data-f="dp" inputmode="numeric" value="${esc(r.dp || '')}" ${locked ? 'disabled' : ''} aria-label="${t('Damage pcs')}"></div>`; }).join('')
+        || `<p class="empty">${t('No loading for this salesman on this day. Tick "Show all products" to enter a return anyway.')}</p>`;
+      $$('#rlist .rprod').forEach(row => { const i = +row.dataset.i;
+        $$('input', row).forEach(inp => inp.oninput = () => { rs[i] = rs[i] || { rc: '', rp: '', dp: '' }; rs[i][inp.dataset.f] = inp.value.trim(); markExpr(inp);
+          const x = slots.find(y => y.i === i); row.classList.toggle('has', !!rowHas(i)); row.classList.toggle('over', over(x)); sum(); }); });
+      sum();
+    };
+    draw();
+    $('#rall').onchange = e => { showAll = e.target.checked; draw(); };
+    $('#rnote').oninput = e => note = e.target.value;
+    const save = next => {
+      if ($$('#rlist input.bad').length) return toast(t('A number in a red box is wrong'));
+      const rows = Object.keys(rs).filter(i => rowHas(i)).map(i => ({ slot: +i, rc: rs[i].rc, rp: rs[i].rp, dp: rs[i].dp }));
+      A.write('saveGodown', { date, sid, rows, note }, `${t('Return')} ${smName(sid)} ${date}`);
+      toast(rows.length ? t('Return saved') : t('Return cleared'));
+      const idx = sms.findIndex(x => x.id === sid);
+      if (next && idx < sms.length - 1) go('returns', { date, sid: sms[idx + 1].id }); else go('returns', { date, sid });
+    };
+    $('#rsave').onclick = () => save(false);
+    $('#rnext').onclick = () => save(true);
+  };
+
+  /** product-wise stock movement for a month: received (godown) + came back − loaded */
+  function stockTable(master, purchases, m) {
+    const N = C.SLOT_COUNT, rec = new Array(N).fill(0), back = new Array(N).fill(0), dmg = new Array(N).fill(0), load = new Array(N).fill(0);
+    (purchases || []).forEach(b => { if (b.direct) return; (b.items || []).forEach(it => { if (it.slot >= 0 && it.slot < N) rec[it.slot] += C.num(it.ctn); }); });
+    (m.loading || []).forEach(r => (r.data.c || []).forEach((x, i) => { if (i < N) load[i] += C.num(x); }));
+    (m.godown || []).forEach(g => (g.rows || []).forEach(r => { const sl = master.slots[r.slot]; if (!sl) return; back[r.slot] += slotPcs(sl, r.rc, r.rp) / (sl.pcs || 1); dmg[r.slot] += C.num(r.dp); }));
+    const rows = master.slots.map((sl, i) => ({ sl, i })).filter(x => x.sl.label && (rec[x.i] || back[x.i] || load[x.i] || dmg[x.i]));
+    if (!rows.length) return `<p class="empty">${t('No stock movement this month yet.')}</p>`;
+    const f1 = v => fmt(v, Math.abs(v % 1) > 0.004 ? 2 : 0);
+    const T = { rec: 0, back: 0, load: 0, left: 0, dmg: 0 };
+    const body = rows.map(x => { const left = rec[x.i] + back[x.i] - load[x.i];
+      T.rec += rec[x.i]; T.back += back[x.i]; T.load += load[x.i]; T.left += left; T.dmg += dmg[x.i];
+      return `<tr><td class="l stick">${esc(x.sl.label)}</td><td class="n">${rec[x.i] ? f1(rec[x.i]) : ''}</td><td class="n">${back[x.i] ? f1(back[x.i]) : ''}</td><td class="n">${load[x.i] ? f1(load[x.i]) : ''}</td><td class="n ${left < -0.04 ? 'neg' : ''}"><b>${f1(left)}</b></td><td class="n">${dmg[x.i] ? fmt(dmg[x.i]) : ''}</td></tr>`; }).join('');
+    return `<div class="tw" style="max-height:none"><table class="g"><thead><tr><th class="stick" style="text-align:left">${t('Product')}</th><th class="n">${t('Came in')}<br><span class="tiny">ctn</span></th><th class="n">${t('Came back')}<br><span class="tiny">ctn</span></th><th class="n">${t('Went')}<br><span class="tiny">ctn</span></th><th class="n">${t('Left')}<br><span class="tiny">ctn</span></th><th class="n">${t('Damage')}<br><span class="tiny">pcs</span></th></tr></thead>
+      <tbody>${body}</tbody><tfoot><tr><td class="stick">${t('Total')}</td><td class="n">${f1(T.rec)}</td><td class="n">${f1(T.back)}</td><td class="n">${f1(T.load)}</td><td class="n">${f1(T.left)}</td><td class="n">${fmt(T.dmg)}</td></tr></tfoot></table></div>
+      <p class="tiny">${t('Left = received this month + came back − went out. Stock lying in the godown before the month started is not included. Damaged pieces are not counted in Left.')}</p>`;
+  }
+  GODOWN.stock = async function () {
+    const v = $('#view');
+    const ym = S.opts.ym || S.date.slice(0, 7);
+    const mb = monthBar('gs', ym, n => go('stock', { ym: n }));
+    v.innerHTML = `<div class="view"><h2>${t('Stock')}</h2>${mb.html}<div id="gsb"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    mb.bind();
+    const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, true)]);
+    const master = (m.master && m.master.master) || S.master || C.defaultMaster();
+    const bills = list.filter(b => !b.direct);
+    $('#gsb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Bills')}</span><b>${bills.length}</b></div><div class="stat"><span>${t('Cartons')}</span><b>${fmt(bills.reduce((a, b) => a + (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0), 0))}</b></div></div>${stockTable(master, list, m)}`;
+  };
 
   window.__dfdebug = { S, buildState, effective };
   start();

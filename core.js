@@ -198,7 +198,8 @@
       const r = computeRow(master, L, E, loaded ? prevRtn : null);
       r.iso = iso; rows.push(r);
       const ownRtn = E && !blank(E.rtn);
-      if (ownRtn) prevRtn = num(E.rtn); else if (E && FIELD_KEYS.some(k => !blank(E[k]))) prevRtn = 0;
+      if (ownRtn) prevRtn = E.rtnGodown ? 0 : num(E.rtn);      // returns taken into the godown are not carried as next day's PRS
+      else if (E && FIELD_KEYS.some(k => !blank(E[k]))) prevRtn = 0;
       tot.ctn += r.ctn; tot.amount += r.amount; tot.short += r.short; tot.collected += r.collected;
       r.cart.forEach((c, i) => tot.cart[i] += c);
       GROUPS.forEach(g => { tot.qty[g.id] += r.qty[g.id]; tot.loose[g.id] += r.loose[g.id]; });

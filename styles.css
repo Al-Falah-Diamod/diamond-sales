@@ -154,3 +154,22 @@ table.g{border-collapse:separate;border-spacing:0;width:max-content;min-width:10
 :focus-visible{outline:2px solid var(--green2);outline-offset:2px}
 @media (max-width:560px){ main{padding:12px} .grid3{grid-template-columns:1fr 1fr} .tabs{top:50px} }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* godown keeper never sees money */
+.nomoney th.val, .nomoney [data-o=val], .nomoney [data-t=val] { display: none; }
+/* godown: salesman picker + return rows */
+.smpick{display:flex;gap:8px;overflow-x:auto;padding:2px 0 10px;margin-bottom:4px;-webkit-overflow-scrolling:touch}
+.smpick button{flex:0 0 auto;padding:9px 12px;border-radius:10px;border:1px solid var(--rule);background:#fff;font-weight:650;cursor:pointer;font-size:13.5px}
+.smpick button small{display:block;font-weight:500;font-size:11.5px;color:var(--ink3)}
+.smpick button.on{border-color:var(--green);box-shadow:0 0 0 2px var(--green) inset}
+.smpick button.done small{color:var(--green2)}
+.rhead,.rprod{display:grid;grid-template-columns:minmax(0,1fr) 46px 58px 58px 58px;gap:6px;align-items:center}
+.rhead{font-size:11.5px;color:var(--ink3);font-weight:650;padding:4px 0}
+.rhead span:not(:first-child){text-align:right}
+.rprod{padding:7px 0;border-bottom:1px solid var(--rule2)}
+.rprod .nm b{display:block;font-weight:600;font-size:14px}
+.rprod .nm small{color:var(--ink3);font-size:12px}
+.rprod .gone{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink2)}
+.rprod input{padding:8px 6px;text-align:right}
+.rprod.has{background:var(--hlSoft);margin:0 -8px;padding:7px 8px}
+.rprod.over input{border-color:var(--red)}
