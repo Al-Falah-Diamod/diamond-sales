@@ -876,7 +876,7 @@
     const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, false)]);
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
     $('#ppdf').onclick = () => $('#pfile').click();
-    $('#pman').onclick = () => editPurchase({ id: A.uid('pur'), date: ym + '-01', supplier: '', billNo: '', items: [{ desc: '', ctn: '', rate: '', amount: '', slot: -1 }], taxable: '', cgst: '', sgst: '', igst: '', roundOff: '', total: '', direct: false, format: 'Manual' }, master);
+    $('#pman').onclick = () => manualPurchase(ym, master);
     $('#pfile').onchange = async e => {
       const files = [...e.target.files]; e.target.value = '';
       try { await loadScript('lib/pdf.min.js'); await loadScript('invoice.js'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js'; }
@@ -885,7 +885,10 @@
         try {
           const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
           const pages = []; for (let p = 1; p <= doc.numPages; p++) { const tc = await (await doc.getPage(p)).getTextContent(); pages.push(tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))); }
-          const inv = window.Invoice.parseInvoice(pages);
+          const textLen = pages.reduce((a, pg) => a + pg.map(i => i.str).join('').replace(/\s/g, '').length, 0);
+          if (textLen < 40) { noTextPdf(f.name, ym, master); continue; }      // a photo saved as PDF: no text to read
+          let inv;
+          try { inv = window.Invoice.parseInvoice(pages); } catch (perr) { noTextPdf(f.name, ym, master, errMsg(perr)); continue; }
           if (list.some(x => x.billNo === inv.billNo && x.supplier === inv.supplier)) { toast(t('{no} is already saved', { no: inv.billNo })); continue; }
           const map = LS.get('df_pdfmap', {});
           const items = inv.items.map(it => { const k = window.Invoice.normKey(it.desc); let slot = -1; if (k in map) slot = map[k]; else { const sg = window.Invoice.suggestSlot(it.desc, master, g => master.groupRates[g]); slot = sg.slot; } return { desc: it.desc, hsn: it.hsn || '', ctn: it.ctn, unit: it.unit || '', rate: it.rate, amount: it.amount, gst: it.gst ?? '', slot }; });
@@ -905,33 +908,120 @@
         <tfoot><tr><td class="stick">${t('Difference')}</td>${srows.map(x => { const d = pur[x.i] - lod[x.i]; return `<td class="n ${d < 0 ? 'neg' : ''}">${fmt(d, 1).replace(/\.0$/, '')}</td>`; }).join('')}</tr></tfoot></table></div>` : ''}`;
     $$('#pb [data-id]').forEach(r => r.onclick = () => editPurchase(list.find(b => b.id === r.dataset.id), master, true));
   };
-  function editPurchase(b, master, existing) {
+  /** A PDF that has no readable text (a photo scanned to PDF) or an unknown layout → offer the manual bill */
+  function noTextPdf(fileName, ym, master, why) {
+    sheet(`<h3>${t('This PDF cannot be read')}</h3>
+      <p class="muted">${why ? esc(fileName + ': ' + why) : t('{file} has no text inside — it is a photo saved as PDF. Scanner apps make a picture, not a computer PDF, so the app cannot read the numbers.', { file: esc(fileName) })}</p>
+      <p>${t('Fill it as a manual bill — the product list of that supplier comes pre-filled, you only type cartons.')}</p>
+      <div class="acts"><button class="btn" data-close>${t('Close')}</button><button class="btn primary" id="nm">+ ${t('Manual bill')}</button></div>`, (el, close) => {
+      $('#nm', el).onclick = () => { close(); manualPurchase(ym, master); };
+    });
+  }
+
+  /** Manual purchase bill: pick a supplier → its products (from all its saved bills) come pre-filled */
+  async function manualPurchase(ym, master) {
+    try { await loadScript('invoice.js'); } catch (e) { /* only used for column suggestions */ }
+    let tpls = [];
+    try { tpls = await A.read('purchaseTemplates', {}, 'ptpl'); } catch (e) { tpls = A.cached('ptpl') || []; if (!tpls.length) toast(errMsg(e)); }
+    const date = todayIso().slice(0, 7) === ym ? todayIso() : ym + '-01';
+    const map = LS.get('df_pdfmap', {});
+    const slotFor = it => {
+      if (it.slot >= 0) return it.slot;
+      const k = window.Invoice ? window.Invoice.normKey(it.desc) : '';
+      if (k && k in map) return map[k];
+      return window.Invoice ? window.Invoice.suggestSlot(it.desc, master, g => master.groupRates[g]).slot : -1;
+    };
+    const open = tpl => editPurchase({
+      id: A.uid('pur'), date, supplier: tpl ? tpl.supplier : '', billNo: '', direct: false, format: 'Manual',
+      taxMode: tpl ? tpl.tax : 'cgst', gstPct: 5,
+      items: tpl ? tpl.items.map(it => ({ desc: it.desc, hsn: it.hsn || '', unit: it.unit || '', rate: it.rate || '', gst: it.gst ?? '', ctn: '', amount: '', slot: slotFor(it) }))
+        : [{ desc: '', ctn: '', rate: '', amount: '', slot: -1 }],
+      taxable: '', cgst: '', sgst: '', igst: '', roundOff: '', total: ''
+    }, master, false, { auto: true });
+    sheet(`<h3>${t('Manual purchase bill')}</h3><p class="muted">${t('Pick the supplier. Its product list from earlier bills comes pre-filled — you only type cartons.')}</p>
+      <div class="list">${tpls.map((x, i) => `<div class="row" data-i="${i}"><div class="main"><b>${esc(x.supplier)}</b><small>${t('{n} products · last bill {no} ({date})', { n: x.items.length, no: esc(x.lastBillNo || '—'), date: esc(x.lastDate || '') })}</small></div><span class="tiny">›</span></div>`).join('')}
+      <div class="row" data-i="-1"><div class="main"><b>${t('Other supplier (blank bill)')}</b><small>${t('Type every line yourself')}</small></div><span class="tiny">›</span></div></div>
+      ${tpls.length ? '' : `<p class="tiny">${t('No saved bills yet. Upload one PDF of each supplier once — after that its list comes here.')}</p>`}
+      <div class="acts"><button class="btn" data-close>${t('Close')}</button></div>`, (el, close) => {
+      $$('.row[data-i]', el).forEach(r => r.onclick = () => { close(); const i = +r.dataset.i; open(i >= 0 ? tpls[i] : null); });
+    });
+  }
+
+  function editPurchase(b, master, existing, opt) {
     b = JSON.parse(JSON.stringify(b));
+    opt = opt || {};
+    let auto = !!opt.auto;
+    if (!b.taxMode) b.taxMode = C.num(b.igst) > 0 ? 'igst' : C.num(b.cgst) > 0 ? 'cgst' : 'cgst';
+    if (!b.gstPct) b.gstPct = 5;
+    const manual = b.format === 'Manual';
     const opts = slot => `<option value="-1">${t('— not in register —')}</option>` + master.slots.map((s, i) => s.label ? `<option value="${i}" ${i === slot ? 'selected' : ''}>${C.colL(C.SLOT_SM_START + i)} · ${esc(s.label)} (${s.pcs})</option>` : '').join('');
-    const items = () => b.items.map((it, j) => `<tr data-j="${j}" style="${it.slot >= 0 ? '' : 'background:#FDECEA'}"><td style="min-width:240px"><input class="pd" value="${esc(it.desc)}" style="border:0"></td><td><input class="pc ci" value="${esc(it.ctn)}"></td><td><input class="pa ci" style="width:90px" value="${esc(it.amount)}"></td><td><select class="ps" style="border:0;min-width:170px">${opts(it.slot)}</select></td><td><button class="btn sm danger" data-x aria-label="${t('Remove')}">✕</button></td></tr>`).join('');
-    sheet(`<h3>${existing ? t('Purchase bill') : t('New purchase bill')}</h3>${(b.warnings || []).map(w => `<p class="banner">${esc(tErr(w))}</p>`).join('')}
+    const row = (it, j) => `<tr data-j="${j}" style="${it.slot >= 0 ? '' : 'background:#FDECEA'}"><td style="min-width:240px"><input class="pd" value="${esc(it.desc)}" style="border:0"></td>
+      <td><input class="pc ci" inputmode="decimal" value="${esc(it.ctn)}" style="width:64px"></td><td><input class="pr ci" inputmode="decimal" value="${esc(it.rate ?? '')}" style="width:84px"></td>
+      <td><input class="pa ci" inputmode="decimal" style="width:96px" value="${esc(it.amount)}"></td><td><select class="ps" style="border:0;min-width:170px">${opts(it.slot)}</select></td>
+      <td><button class="btn sm danger" data-x aria-label="${t('Remove')}">✕</button></td></tr>`;
+    const items = () => b.items.map(row).join('');
+    const TOT = [['taxable', 'Taxable'], ['cgst', 'CGST'], ['sgst', 'SGST'], ['igst', 'IGST'], ['roundOff', 'Round off'], ['total', 'Bill total']];
+    sheet(`<h3>${existing ? t('Purchase bill') : manual ? t('Manual purchase bill') : t('New purchase bill')}</h3>${(b.warnings || []).map(w => `<p class="banner">${esc(tErr(w))}</p>`).join('')}
       <div class="grid3"><label class="f">${t('Date')}<input type="date" id="pdt" value="${esc(b.date)}"></label><label class="f">${t('Supplier')}<input id="psup" value="${esc(b.supplier)}"></label><label class="f">${t('Bill no')}<input id="pno" value="${esc(b.billNo)}"></label></div>
       <label class="f" style="flex-direction:row;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="pdir" style="width:auto" ${b.direct ? 'checked' : ''}> ${t('Direct dispatch (goods went straight to the party — not in godown stock)')}</label>
-      <div class="tw" style="max-height:40vh"><table class="g"><thead><tr><th style="text-align:left">${t('Product')}</th><th>Ctn</th><th>${t('Amount')}</th><th>${t('Register column')}</th><th></th></tr></thead><tbody id="pit">${items()}</tbody></table></div>
+      ${manual ? `<p class="tiny" style="margin:0 0 6px">${t('Type cartons from the paper bill. Amount = cartons × rate (fix the rate if it changed). Empty lines are skipped on save.')}</p>` : ''}
+      <input id="pq" placeholder="${t('Search product')}" autocomplete="off" style="margin-bottom:6px">
+      <div class="tw" style="max-height:46vh"><table class="g"><thead><tr><th style="text-align:left">${t('Product')}</th><th>Ctn</th><th>${t('Rate')}</th><th>${t('Amount')}</th><th>${t('Register column')}</th><th></th></tr></thead><tbody id="pit">${items()}</tbody></table></div>
       <button class="btn sm" id="padd" style="margin-top:6px">+ ${t('Line')}</button>
-      <div class="grid3" style="margin-top:10px">${[['taxable', 'Taxable'], ['cgst', 'CGST'], ['sgst', 'SGST'], ['igst', 'IGST'], ['roundOff', 'Round off'], ['total', 'Bill total']].map(([k, l]) => `<label class="f">${t(l)}<input data-t="${k}" inputmode="decimal" value="${esc(b[k] ?? '')}"></label>`).join('')}</div>
+      <div class="bar" style="margin-top:10px;gap:10px;flex-wrap:wrap"><label class="f" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="pauto" style="width:auto" ${auto ? 'checked' : ''}> ${t('Calculate totals automatically')}</label>
+        <select id="ptax" style="width:auto"><option value="cgst" ${b.taxMode === 'cgst' ? 'selected' : ''}>CGST + SGST</option><option value="igst" ${b.taxMode === 'igst' ? 'selected' : ''}>IGST</option><option value="none" ${b.taxMode === 'none' ? 'selected' : ''}>${t('No GST')}</option></select>
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px">GST %<input id="ppct" inputmode="decimal" value="${esc(b.gstPct)}" style="width:64px"></label></div>
+      <div class="grid3" style="margin-top:10px">${TOT.map(([k, l]) => `<label class="f">${t(l)}<input data-t="${k}" inputmode="decimal" value="${esc(b[k] ?? '')}"></label>`).join('')}</div>
       <p class="tiny" id="pchk"></p>
       <div class="acts">${existing ? `<button class="btn danger" id="pdel">${t('Delete')}</button>` : ''}<button class="btn" data-close>${t('Cancel')}</button><button class="btn primary" id="psave">${t('Save')}</button></div>`, (el, close) => {
-      const bind = () => {
-        $$('#pit tr', el).forEach(tr => { const j = +tr.dataset.j;
-          $('.pd', tr).oninput = e => b.items[j].desc = e.target.value; $('.pc', tr).oninput = e => { b.items[j].ctn = e.target.value; chk(); }; $('.pa', tr).oninput = e => { b.items[j].amount = e.target.value; chk(); };
-          $('.ps', tr).onchange = e => { b.items[j].slot = +e.target.value; tr.style.background = b.items[j].slot >= 0 ? '' : '#FDECEA'; };
-          $('[data-x]', tr).onclick = () => { b.items.splice(j, 1); $('#pit', el).innerHTML = items(); bind(); chk(); }; });
+      const setTot = (k, v) => { b[k] = v; const inp = $(`[data-t="${k}"]`, el); if (inp && document.activeElement !== inp) inp.value = v; };
+      const recalc = () => {
+        if (!auto) return;
+        const taxable = r2(b.items.reduce((a, it) => a + C.num(it.amount), 0)), pct = C.num(b.gstPct);
+        const half = b.taxMode === 'cgst' ? r2(taxable * pct / 200) : 0, ig = b.taxMode === 'igst' ? r2(taxable * pct / 100) : 0;
+        const raw = r2(taxable + 2 * half + ig), total = Math.round(raw);
+        setTot('taxable', taxable ? String(taxable) : ''); setTot('cgst', half ? String(half) : ''); setTot('sgst', half ? String(half) : ''); setTot('igst', ig ? String(ig) : '');
+        setTot('roundOff', taxable ? String(r2(total - raw)) : ''); setTot('total', taxable ? String(total) : '');
       };
-      const chk = () => { const s = b.items.reduce((a, it) => a + C.num(it.amount), 0), c = b.items.reduce((a, it) => a + C.num(it.ctn), 0); $('#pchk', el).textContent = `${t('Items')}: ${fmt(c)} ctn · ₹${fmt(s, 2)} ${Math.abs(s - C.num(b.taxable)) < 1 ? t('✓ matches taxable') : '· ' + t('taxable') + ' ₹' + fmt(C.num(b.taxable), 2)}`; };
-      bind(); chk();
-      $$('[data-t]', el).forEach(inp => inp.oninput = () => { b[inp.dataset.t] = inp.value.trim(); chk(); });
-      $('#padd', el).onclick = () => { b.items.push({ desc: '', ctn: '', amount: '', slot: -1 }); $('#pit', el).innerHTML = items(); bind(); };
+      const chk = () => {
+        recalc();
+        const filled = b.items.filter(it => C.num(it.ctn) || C.num(it.amount));
+        const sum = r2(filled.reduce((a, it) => a + C.num(it.amount), 0)), c = filled.reduce((a, it) => a + C.num(it.ctn), 0);
+        const parts = r2(C.num(b.taxable) + C.num(b.cgst) + C.num(b.sgst) + C.num(b.igst) + C.num(b.roundOff));
+        $('#pchk', el).textContent = `${t('{n} lines', { n: filled.length })} · ${fmt(c)} ctn · ₹${fmt(sum, 2)} ` +
+          (Math.abs(sum - C.num(b.taxable)) < 1 ? t('✓ matches taxable') : '· ' + t('taxable') + ' ₹' + fmt(C.num(b.taxable), 2)) +
+          (C.num(b.total) ? (Math.abs(parts - C.num(b.total)) < 1 ? ' · ' + t('✓ total adds up') : ' · ' + t('total does not add up (₹{v})', { v: fmt(parts, 2) })) : '') +
+          (manual ? ' · ' + t('Match the total with the paper bill.') : '');
+      };
+      const bindRow = tr => {
+        const j = +tr.dataset.j, it = b.items[j];
+        const amt = () => { if (C.num(it.rate) && it.ctn !== '') { it.amount = String(r2(C.num(it.ctn) * C.num(it.rate))); $('.pa', tr).value = it.amount; } else if (it.ctn === '' && manual) { it.amount = ''; $('.pa', tr).value = ''; } };
+        $('.pd', tr).oninput = e => it.desc = e.target.value;
+        $('.pc', tr).oninput = e => { it.ctn = e.target.value.trim(); amt(); chk(); };
+        $('.pr', tr).oninput = e => { it.rate = e.target.value.trim(); amt(); chk(); };
+        $('.pa', tr).oninput = e => { it.amount = e.target.value.trim(); chk(); };
+        $('.ps', tr).onchange = e => { it.slot = +e.target.value; tr.style.background = it.slot >= 0 ? '' : '#FDECEA'; };
+        $('[data-x]', tr).onclick = () => { b.items.splice(j, 1); redraw(); };
+      };
+      const filter = () => { const q = $('#pq', el).value.trim().toLowerCase(); $$('#pit tr', el).forEach(tr => { tr.style.display = !q || (b.items[+tr.dataset.j].desc || '').toLowerCase().includes(q) ? '' : 'none'; }); };
+      const redraw = () => { $('#pit', el).innerHTML = items(); $$('#pit tr', el).forEach(bindRow); filter(); chk(); };
+      $$('#pit tr', el).forEach(bindRow); chk();
+      $('#pq', el).oninput = filter;
+      $$('[data-t]', el).forEach(inp => inp.oninput = () => { b[inp.dataset.t] = inp.value.trim(); if (auto) { auto = false; $('#pauto', el).checked = false; } chk(); });
+      $('#pauto', el).onchange = e => { auto = e.target.checked; chk(); };
+      $('#ptax', el).onchange = e => { b.taxMode = e.target.value; if (!auto) { auto = true; $('#pauto', el).checked = true; } chk(); };
+      $('#ppct', el).oninput = e => { b.gstPct = C.num(e.target.value); chk(); };
+      $('#padd', el).onclick = () => { b.items.push({ desc: '', ctn: '', rate: '', amount: '', slot: -1 }); $('#pq', el).value = ''; redraw(); const last = $$('#pit tr', el).pop(); if (last) $('.pd', last).focus(); };
       $('#psave', el).onclick = async () => {
         b.date = $('#pdt', el).value; b.supplier = $('#psup', el).value.trim(); b.billNo = $('#pno', el).value.trim(); b.direct = $('#pdir', el).checked;
         if (!b.date) return toast(t('Enter the date'));
-        const map = LS.get('df_pdfmap', {}); b.items.forEach(it => { const k = window.Invoice ? window.Invoice.normKey(it.desc) : ''; if (k && it.slot >= 0) map[k] = it.slot; }); LS.set('df_pdfmap', map);
-        try { await A.call('savePurchase', { purchase: b }); close(); toast(t('Purchase saved')); S.months = {}; go('purchase', { ym: b.date.slice(0, 7) }); } catch (e) { toast(errMsg(e)); }
+        if (!b.supplier) return toast(t('Enter the supplier'));
+        const out = Object.assign({}, b, { items: b.items.filter(it => C.num(it.ctn) || C.num(it.amount)) });
+        if (!out.items.length) return toast(t('Fill at least one line'));
+        const map = LS.get('df_pdfmap', {}); out.items.forEach(it => { const k = window.Invoice ? window.Invoice.normKey(it.desc) : ''; if (k && it.slot >= 0) map[k] = it.slot; }); LS.set('df_pdfmap', map);
+        const btn = $('#psave', el); btn.disabled = true;
+        try { await A.call('savePurchase', { purchase: out }); close(); toast(t('Purchase saved')); S.months = {}; go('purchase', { ym: out.date.slice(0, 7) }); }
+        catch (e) { toast(errMsg(e), 4000); btn.disabled = false; }
       };
       const del = $('#pdel', el); if (del) del.onclick = () => confirmBox(t('Delete this bill?'), esc(b.supplier + ' ' + b.billNo), t('Delete'), async () => { try { await A.call('deletePurchase', { id: b.id }); close(); go('purchase', { ym: b.date.slice(0, 7) }); } catch (e) { toast(errMsg(e)); } }, true);
     });
