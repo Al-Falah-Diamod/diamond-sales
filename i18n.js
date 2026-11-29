@@ -360,6 +360,10 @@
     'Left': 'Bacha',
     'Left = received this month + came back − went out. Stock lying in the godown before the month started is not included. Damaged pieces are not counted in Left.': 'Bacha = is mahine aaya + wapas aaya − loading me gaya. Mahine ki shuruaat me godown me jo pehle se pada tha wo isme nahi hai. Damage piece "Bacha" me nahi gine jaate.',
 
+    'Server code is old': 'Server ka code purana hai',
+    'Apps Script (Code.gs) is version {have}, this app needs {need}. Paste the new Code.gs → Deploy → Manage deployments → Edit → New version → Deploy. Until then some features (like the Godown role) will not work.': 'Apps Script (Code.gs) version {have} hai, app ko {need} chahiye. Naya Code.gs paste karo → Deploy → Manage deployments → Edit → New version → Deploy. Tab tak kuch features (jaise Godown role) kaam nahi karenge.',
+    'Saved as {got}, not {want} — the server code (Code.gs) is old. Deploy the new version, then edit this user again.': '{want} ki jagah {got} save hua — server ka code (Code.gs) purana hai. Naya version deploy karo, phir is user ko dobara edit karo.',
+
     /* ---- settings ---- */
     'Each phone remembers its own language.': 'Har phone apni bhasha yaad rakhta hai.',
     'Excel for the CA': 'CA ke liye Excel',

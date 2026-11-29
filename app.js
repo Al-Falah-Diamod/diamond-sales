@@ -5,6 +5,8 @@
   const t = I.t, tErr = I.tErr;
   const CFG = window.APP_CONFIG || {};
   const BRAND = CFG.BRAND || 'Al Falah Trade Links';
+  const NEED_API = '1.3.0';               // oldest Apps Script (Code.gs) version this app works with
+  const verLess = (a, b) => { const x = String(a || '0').split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -146,7 +148,7 @@
     try {
       const b = await A.read('boot', { ym: S.ym }, 'boot');
       S.user = b.user; LS.set('df_user', b.user);
-      S.salesmen = b.salesmen; S.shops = b.shops; S.serverToday = b.today;
+      S.salesmen = b.salesmen; S.shops = b.shops; S.serverToday = b.today; S.apiVersion = b.version;
       S.master = (b.master && b.master.master) || C.defaultMaster();
       if (isBoss() && b.master && b.master.inherited && !b.fromCache) A.call('saveMaster', { ym: S.ym, master: S.master }).catch(() => { });
       if (b.fromCache) toast(t('Offline — showing saved data'));
@@ -157,6 +159,10 @@
     }
     A.flush();
     route();
+    if (isBoss() && S.apiVersion && verLess(S.apiVersion, NEED_API) && !S.warnedApi) {
+      S.warnedApi = true;
+      sheet(`<h3>${t('Server code is old')}</h3><p class="muted">${t('Apps Script (Code.gs) is version {have}, this app needs {need}. Paste the new Code.gs → Deploy → Manage deployments → Edit → New version → Deploy. Until then some features (like the Godown role) will not work.', { have: esc(S.apiVersion), need: NEED_API })}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
+    }
   }
   window.addEventListener('df-auth', () => { S.user = null; renderLogin(); toast(t('Please log in again')); });
   window.addEventListener('df-synced', e => {
@@ -1107,7 +1113,10 @@
         const pin = $('#upin', el).value.trim(); if (pin) x.pin = pin;
         if (!u.id && !pin) return $('#uerr', el).textContent = t('Give a PIN for the new user');
         if (x.role === 'salesman' && !(x.order >= 1 && x.order <= 99)) return $('#uerr', el).textContent = t('Salesman no. must be 1 to 99');
-        try { await A.call('saveUser', { user: x }); close(); toast(t('Saved')); usersCard(); const b = await A.read('boot', { ym: S.ym }, 'boot'); S.salesmen = b.salesmen; } catch (e) { $('#uerr', el).textContent = errMsg(e); }
+        try {
+          const saved = await A.call('saveUser', { user: x });
+          if (saved && saved.role && saved.role !== x.role) { $('#uerr', el).textContent = t('Saved as {got}, not {want} — the server code (Code.gs) is old. Deploy the new version, then edit this user again.', { got: roleTxt(saved.role), want: roleTxt(x.role) }); usersCard(); return; }
+          close(); toast(t('Saved')); usersCard(); const b = await A.read('boot', { ym: S.ym }, 'boot'); S.salesmen = b.salesmen; } catch (e) { $('#uerr', el).textContent = errMsg(e); }
       };
     });
   }
