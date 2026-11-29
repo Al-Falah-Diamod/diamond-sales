@@ -292,6 +292,7 @@
     if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; return; }
     sheet(`<h3>${t('Install the app')}</h3><p>${t('<b>Android (Chrome):</b> ⋮ menu at the top → <b>Add to Home screen</b> / <b>Install app</b>.')}</p><p>${t('<b>iPhone (Safari):</b> Share button at the bottom → <b>Add to Home Screen</b>.')}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
   }
+  let navTok = 0;          // bumps on every navigation; a screen still loading for an old navigation stops quietly
   function go(v, opts) { S.view = v; S.opts = opts || {}; route(); window.scrollTo(0, 0); }
   function route(soft) {
     if (!S.user) return;
@@ -300,8 +301,8 @@
     const views = boss ? BOSS : isGodown() ? GODOWN : SALES;
     if (!S.view || !views[S.view]) S.view = boss ? 'dash' : isGodown() ? 'loading' : 'today';
     $$('[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
-    const fn = views[S.view];
-    Promise.resolve(fn(soft)).catch(e => { console.error(e); $('#view').innerHTML = `<div class="banner red">${esc(errMsg(e))}</div>`; });
+    const fn = views[S.view], tok = ++navTok;
+    Promise.resolve(fn(soft)).catch(e => { console.error(e); if (tok === navTok) $('#view').innerHTML = `<div class="banner red">${esc(errMsg(e))}</div>`; });
   }
 
   /* ============================================================
@@ -354,7 +355,7 @@
   const SALES = {};
   /* ---- Today / day view (also used by boss as a day editor) ---- */
   SALES.today = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const date = S.opts.date || S.date;
     S.date = date;
     const ym = date.slice(0, 7), sid = S.user.id;
@@ -366,7 +367,9 @@
     $('#fab').onclick = () => go('bill', { date });
     let m;
     try { m = await fetchMonth(ym, '', true); } catch (e) { m = A.cached('month_' + ym + '|') || { ym, master: { master: S.master }, loading: [], daily: [], derived: [], balances: [], salesmen: [S.user] }; }
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const [bills, pays] = await Promise.all([dayBills(date), dayPayments(date)]);
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     if (S.date !== date || S.view !== 'today') return;
     drawDay($('#dayBody'), { m, date, sid, bills, pays, boss: false });
   };
@@ -535,11 +538,12 @@
 
   /* ---- new bill ---- */
   SALES.bill = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const date = S.opts.date || S.date || todayIso();
     const ym = date.slice(0, 7);
     let m = S.months[ym + '|'] || A.cached('month_' + ym + '|');
     if (!m) { try { m = await fetchMonth(ym, '', false); } catch (e) { m = null; } }
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = (m && m.master && m.master.master) || S.master || C.defaultMaster();
     const L = m ? (((m.loading || []).find(r => r.date === date && r.sid === S.user.id) || {}).data || null) : null;
     const loaded = new Set(L ? (L.c || []).map((x, i) => (C.num(x) ? i : -1)).filter(i => i >= 0) : []);
@@ -656,11 +660,12 @@
 
   /* ---- shops list + ledger ---- */
   SALES.shops = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Shops')}</h2><span class="sp"></span><button class="btn sm primary" id="addShop">+ ${t('New shop')}</button></div>
       <input id="sq" placeholder="${t('Search')}" style="margin-bottom:10px"><label class="chk tiny" style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="onlyDue" style="width:auto"> ${t('Only with dues')}</label>
       <div class="stats" id="shopKpi"></div><div class="card"><div class="list" id="slist"></div></div></div>`;
     try { S.shops = await A.read('shops', {}, 'shops'); } catch (e) { S.shops = S.shops || []; }
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const draw = () => {
       const q = $('#sq').value.trim().toLowerCase(), od = $('#onlyDue').checked;
       const list = S.shops.filter(s => (isBoss() || s.active !== false) && (!q || (s.name + ' ' + (s.area || '')).toLowerCase().includes(q)) && (!od || s.due > 0.5));
@@ -695,13 +700,14 @@
 
   /* ---- history (month) ---- */
   SALES.history = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const ym = S.opts.ym || S.date.slice(0, 7);
     v.innerHTML = `<div class="view"><div class="bar"><button class="btn sm" id="mp">‹</button><h2 style="margin:0">${monthName(ym)}</h2><button class="btn sm" id="mn">›</button></div><div id="hb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     $('#mp').onclick = () => go('history', { ym: C.prevMonth(ym) });
     $('#mn').onclick = () => go('history', { ym: C.nextMonth(ym) });
     let m;
     try { m = await fetchMonth(ym, '', true); } catch (e) { m = A.cached('month_' + ym + '|'); if (!m) { $('#hb').innerHTML = `<div class="banner red">${esc(errMsg(e))}</div>`; return; } }
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const st = buildState([m]); const sh = C.computeSheet(st, ym, S.user.id);
     const dmap = {}; (m.daily || []).forEach(d => dmap[d.date] = d);
     const rows = sh.rows.filter(r => r.hasAny || dmap[r.iso]);
@@ -726,7 +732,7 @@
 
   /* ---- dashboard ---- */
   BOSS.dash = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const date = S.opts.date || S.date;
     S.date = date;
     const ym = date.slice(0, 7);
@@ -735,12 +741,14 @@
     $('#dd').onchange = e => e.target.value && go('dash', { date: e.target.value });
     $('#rf').onclick = () => { S.months = {}; go('dash', { date }); };
     const chain = await fetchChain(ym, '');
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const m = chain[0]; S.salesmen = m.salesmen || S.salesmen;
     const st = buildState(chain);
     const sheets = S.salesmen.map(s => ({ s, sh: C.computeSheet(st, ym, s.id) }));
     const der = {}; (m.derived || []).forEach(d => der[d.date + '|' + d.sid] = d);
     const dly = {}; (m.daily || []).forEach(d => dly[d.date + '|' + d.sid] = d);
     let shops = S.shops; try { shops = await A.read('shops', {}, 'shops'); S.shops = shops; } catch (e) { }
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const T = { amt: 0, coll: 0, short: 0, ctn: 0, billed: 0 };
     const rows = sheets.map(({ s, sh }) => {
       const R = sh.rows.find(r => r.iso === date); const d = der[date + '|' + s.id] || {}; const st2 = (dly[date + '|' + s.id] || {}).status || (R.hasAny ? 'draft' : '');
@@ -767,13 +775,14 @@
 
   /* ---- loading grid ---- */
   BOSS.loading = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const date = S.opts.date || S.date; S.date = date;
     const ym = date.slice(0, 7);
     v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Loading')}</h2><span class="sp"></span><button class="btn sm" id="lp">‹</button><input type="date" id="ld" value="${date}" style="width:auto"><button class="btn sm" id="ln">›</button><button class="btn sm" id="copy">${t('Same as previous day')}</button></div><div id="lb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     $('#lp').onclick = () => go('loading', { date: addDays(date, -1) }); $('#ln').onclick = () => go('loading', { date: addDays(date, 1) });
     $('#ld').onchange = e => e.target.value && go('loading', { date: e.target.value });
     const m = await bossMonth(ym, true);
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
     const day = {}; (m.loading || []).forEach(r => { if (r.date === date) day[r.sid] = r.data; });
     qOps('saveLoading', p => p.date === date).forEach(o => day[o.payload.sid] = { c: o.payload.c, loose: o.payload.loose });
@@ -834,7 +843,7 @@
 
   /* ---- salesman month sheet + balance ---- */
   BOSS.sheet = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const ym = S.opts.ym || S.date.slice(0, 7);
     if (!S.opts.sid && !S.sheetSid) S.sheetSid = (S.salesmen[0] || {}).id;
     const sid = S.opts.sid || S.sheetSid; S.sheetSid = sid;
@@ -843,6 +852,7 @@
     mb.bind(); $('#smSel').onchange = e => go('sheet', { ym, sid: e.target.value });
     if (!sid) { $('#sb').innerHTML = `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`; return; }
     const chain = await fetchChain(ym, '');
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const m = chain[0]; const st = buildState(chain); const sh = C.computeSheet(st, ym, sid);
     const der = {}; (m.derived || []).forEach(d => { if (d.sid === sid) der[d.date] = d; });
     const dly = {}; (m.daily || []).forEach(d => { if (d.sid === sid) dly[d.date] = d; });
@@ -872,12 +882,13 @@
 
   /* ---- bills browser ---- */
   BOSS.bills = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const date = S.opts.date || S.date; S.date = date;
     const sid = S.opts.sid || '';
     v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Bills')}</h2><span class="sp"></span><input type="date" id="bd" value="${date}" style="width:auto"><select id="bs" style="width:auto"><option value="">${t('All salesmen')}</option>${S.salesmen.map(s => `<option value="${s.id}" ${s.id === sid ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div id="bb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     $('#bd').onchange = e => go('bills', { date: e.target.value, sid }); $('#bs').onchange = e => go('bills', { date, sid: e.target.value });
     const [bills, pays] = await Promise.all([dayBills(date, sid), dayPayments(date, sid)]);
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const act = bills.filter(b => b.status !== 'cancelled');
     const T = act.reduce((a, b) => { a.t += b.total; a.c += b.cash; a.g += b.gpay; a.q += b.cheq; a.u += b.credit; return a; }, { t: 0, c: 0, g: 0, q: 0, u: 0 });
     $('#bb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Bills')}</span><b>${act.length}</b></div><div class="stat"><span>${t('Total')}</span><b>${money(T.t)}</b></div><div class="stat"><span>${t('Cash')}</span><b>${money(T.c)}</b></div><div class="stat"><span>GPay</span><b>${money(T.g)}</b></div><div class="stat"><span>${t('Cheque')}</span><b>${money(T.q)}</b></div><div class="stat hl"><span>${t('Credit given')}</span><b>${money(T.u)}</b></div><div class="stat"><span>${t('Credit collected')}</span><b>${money(pays.filter(p => p.status !== 'cancelled').reduce((a, p) => a + p.amount, 0))}</b></div></div>
@@ -890,12 +901,13 @@
 
   /* ---- purchase & stock ---- */
   BOSS.purchase = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const ym = S.opts.ym || S.date.slice(0, 7);
     const mb = monthBar('pm', ym, n => go('purchase', { ym: n }), `<span class="sp"></span><button class="btn sm" id="pman">+ ${t('Manual bill')}</button><button class="btn sm primary" id="ppdf">+ ${t('Invoice PDF')}</button><input type="file" id="pfile" accept="application/pdf,.pdf" multiple hidden>`);
     v.innerHTML = `<div class="view"><h2>${t('Purchase & stock')}</h2>${mb.html}<div id="pb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     mb.bind();
     const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, true)]);
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
     $('#ppdf').onclick = () => $('#pfile').click();
     $('#pman').onclick = () => manualPurchase(ym, master);
@@ -1045,7 +1057,7 @@
 
   /* ---- settings: products, export, users ---- */
   BOSS.settings = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const ym = S.opts.ym || S.date.slice(0, 7);
     const mb = monthBar('st', ym, n => go('settings', { ym: n }));
     v.innerHTML = `<div class="view"><h2>${t('Settings')}</h2>
@@ -1058,6 +1070,7 @@
     $('#exp').onclick = () => exportExcel(ym);
     if (S.user.role === 'admin') usersCard(); else $('#usersCard').remove();
     const m = await bossMonth(ym, true);
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = JSON.parse(JSON.stringify((m.master && m.master.master) || S.master || C.defaultMaster()));
     const gopt = g => [['IND', t('Own rate')], ...C.GROUPS.map(x => [x.id, t('{name} group', { name: x.name })])].map(([id, n]) => `<option value="${id}" ${id === g ? 'selected' : ''}>${n}</option>`).join('');
     $('#mbox').innerHTML = `<div class="grid3" style="margin-bottom:10px">${C.GROUPS.map(g => `<label class="f">${t('{name} group ₹/pc', { name: g.name })}<input data-gr="${g.id}" inputmode="decimal" value="${master.groupRates[g.id]}"></label>`).join('')}<label class="f">${t('20/- deduction ₹')}<input id="r20" inputmode="decimal" value="${master.rate20}"></label></div>
@@ -1077,7 +1090,8 @@
     const box = $('#usersCard');
     box.innerHTML = `<h3>${t('Users')} <span class="sp"></span><button class="btn sm primary" id="uadd">+ ${t('User')}</button></h3><div class="list" id="ul"><p class="tiny">${t('Loading…')}</p></div>`;
     let users = [];
-    try { users = await A.call('users', {}); } catch (e) { $('#ul').innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; return; }
+    try { users = await A.call('users', {}); } catch (e) { if (!$('#ul')) return; $('#ul').innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; return; }
+    if (!$('#ul')) return;                       // left Settings meanwhile
     $('#ul').innerHTML = users.map(u => `<div class="row" data-id="${esc(u.id)}"><div class="main"><b>${esc(u.name)}</b><small>${esc(roleTxt(u.role))}${u.phone ? ' · ' + esc(u.phone) : ''}${u.active ? '' : ` · <span class="neg">${t('inactive')}</span>`}</small></div><span class="tiny">${t('Edit')} ›</span></div>`).join('');
     $$('#ul .row').forEach(r => r.onclick = () => userForm(users.find(u => u.id === r.dataset.id)));
     $('#uadd').onclick = () => userForm({ role: 'salesman', active: true, order: users.reduce((m, x) => Math.max(m, +x.order || 0), 0) + 1 });
@@ -1132,13 +1146,14 @@
   }
 
   BOSS.returns = GODOWN.returns = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const date = S.opts.date || S.date; S.date = date;
     const ym = date.slice(0, 7);
     v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Return')}</h2><span class="sp"></span><button class="btn sm" id="rp">‹</button><input type="date" id="rd" value="${date}" style="width:auto"><button class="btn sm" id="rn">›</button></div><div id="rb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     $('#rp').onclick = () => go('returns', { date: addDays(date, -1) }); $('#rn').onclick = () => go('returns', { date: addDays(date, 1) });
     $('#rd').onchange = e => e.target.value && go('returns', { date: e.target.value });
     const m = await bossMonth(ym, true);
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     if (S.view !== 'returns' || S.date !== date) return;
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
     const sms = S.salesmen || [];
@@ -1223,12 +1238,13 @@
       <p class="tiny">${t('Left = received this month + came back − went out. Stock lying in the godown before the month started is not included. Damaged pieces are not counted in Left.')}</p>`;
   }
   GODOWN.stock = async function () {
-    const v = $('#view');
+    const v = $('#view'), tok = navTok;
     const ym = S.opts.ym || S.date.slice(0, 7);
     const mb = monthBar('gs', ym, n => go('stock', { ym: n }));
     v.innerHTML = `<div class="view"><h2>${t('Stock')}</h2>${mb.html}<div id="gsb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     mb.bind();
     const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, true)]);
+    if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
     const bills = list.filter(b => !b.direct);
     $('#gsb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Bills')}</span><b>${bills.length}</b></div><div class="stat"><span>${t('Cartons')}</span><b>${fmt(bills.reduce((a, b) => a + (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0), 0))}</b></div></div>${stockTable(master, list, m)}`;
