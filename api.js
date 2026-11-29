@@ -140,6 +140,8 @@
     if (action === 'saveShop') return 'shop|' + (p.shop && p.shop.id);
     if (action === 'savePayment') return 'pay|' + (p.payment && p.payment.id);
     if (action === 'saveBalance') return 'bal|' + p.ym + '|' + p.sid;
+    if (action === 'saveGodown') return 'gd|' + p.date + '|' + p.sid;
+    if (action === 'saveStockIn') return 'in|' + (p.stockIn && p.stockIn.id);
     return null;
   }
   window.addEventListener('online', () => { API.online = true; emit(); API.flush(); });

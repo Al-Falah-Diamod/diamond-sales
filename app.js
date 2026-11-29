@@ -5,7 +5,7 @@
   const t = I.t, tErr = I.tErr;
   const CFG = window.APP_CONFIG || {};
   const BRAND = CFG.BRAND || 'Al Falah Trade Links';
-  const NEED_API = '1.3.0';               // oldest Apps Script (Code.gs) version this app works with
+  const NEED_API = '1.4.0';               // oldest Apps Script (Code.gs) version this app works with
   const verLess = (a, b) => { const x = String(a || '0').split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -101,10 +101,11 @@
         const [date, sid] = k.split('|');
         const e = effective(daily[k] && daily[k].f, der[k]);
         const g = gd[k];
-        if (g) {                     // godown keeper's return / damage is final
-          e.rtn = String(g.rtn); e.rtnGodown = true;
-          if (g.dmg7) e.dmg7 = String(g.dmg7); else delete e.dmg7;
-          if (g.dmg416) e.dmg416 = String(g.dmg416); else delete e.dmg416;
+        if (g) {                     // godown keeper's entry is final
+          e.rtn = String(g.rtn || 0); e.rtnGodown = true;
+          if (g.v === 2) { delete e.dmg7; delete e.dmg416; }   // damage is inside RTN (₹), category detail is in the GODOWN sheet
+          else { if (g.dmg7) e.dmg7 = String(g.dmg7); else delete e.dmg7; if (g.dmg416) e.dmg416 = String(g.dmg416); else delete e.dmg416; }
+          if (g.money) { e.cash = String(g.money.cash || 0); e.cheq = String(g.money.cheq || 0); e.gpay = String(g.money.gpay || 0); e.exp = String(g.money.exp || 0); e.claims = String(g.money.claims || 0); }
         }
         if (Object.keys(e).length) (M.entries[sid] = M.entries[sid] || {})[date] = e;
       });
@@ -169,7 +170,7 @@
     const fails = (e.detail || []).filter(r => !r.ok);
     if (fails.length) toast(t('Sync problem: {err}', { err: tErr(fails[0].error) }), 4000);
     Object.keys(S.months).forEach(k => S.months[k].fromCache = true);
-    const editing = ['bill', 'loading', 'returns', 'settings', 'purchase', 'sheet'].includes(S.view);   // never wipe a form in progress
+    const editing = ['bill', 'loading', 'evening', 'stockin', 'settings', 'purchase', 'sheet'].includes(S.view);   // never wipe a form in progress
     if (!editing && !document.querySelector('.scrim') && !document.activeElement.matches('input,select,textarea')) route(true);
   });
   function bindLang(id) { const s = $('#' + id); if (s) s.onchange = e => { I.setLang(e.target.value); start(); }; }
@@ -244,10 +245,11 @@
     ['bill', 'New bill', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
     ['shops', 'Shops', '<path d="M4 10l2-6h12l2 6v10H4zM4 10h16M10 20v-6h4v6" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
     ['history', 'History', '<path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="1.8"/>']];
-  const GODOWN_TABS = [['loading', 'Loading', '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
-    ['returns', 'Return', '<path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
+  const GODOWN_TABS = [['stockin', 'Stock in', '<path d="M12 3v12M7 10l5 5 5-5M4 19h16" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
+    ['loading', 'Loading', '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
+    ['evening', 'Evening', '<path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
     ['stock', 'Stock', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="1.8"/>']];
-  const BOSS_TABS = [['dash', 'Dashboard'], ['loading', 'Loading'], ['returns', 'Return'], ['sheet', 'Salesman sheet'], ['bills', 'Bills'], ['shops', 'Shops'], ['purchase', 'Purchase & stock'], ['settings', 'Settings']];
+  const BOSS_TABS = [['dash', 'Dashboard'], ['loading', 'Loading'], ['evening', 'Godown entry'], ['stockin', 'Stock in'], ['stock', 'Stock'], ['sheet', 'Salesman sheet'], ['bills', 'Bills'], ['shops', 'Shops'], ['purchase', 'Purchase bills'], ['reports', 'Reports'], ['settings', 'Settings']];
   function renderShell() {
     const boss = isBoss();
     app.innerHTML = `<header class="top"><div class="brand"><b>${esc(BRAND)}</b><span>${esc(S.user ? S.user.name : '')} · ${esc(S.user ? roleTxt(S.user.role) : '')}</span></div>
@@ -393,7 +395,8 @@
     const statusPill = `<span class="pill ${cur.status}">${statusTxt(cur.status)}</span>${q && q.pending ? ` <span class="pill submitted">${t('sync pending')}</span>` : ''}`;
     const ds = $('#dstat'); if (ds) ds.innerHTML = statusPill;
     const G = (m.godown || []).find(g => g.date === date && g.sid === sid) || null;
-    const GKEYS = { rtn: G && String(G.rtn), dmg7: G && (G.dmg7 ? String(G.dmg7) : ''), dmg416: G && (G.dmg416 ? String(G.dmg416) : '') };
+    const GKEYS = G ? Object.assign({ rtn: String(G.rtn || 0), dmg7: G.v === 2 ? '' : (G.dmg7 ? String(G.dmg7) : ''), dmg416: G.v === 2 ? '' : (G.dmg416 ? String(G.dmg416) : '') },
+      G.money ? { cash: String(G.money.cash || ''), cheq: String(G.money.cheq || ''), gpay: String(G.money.gpay || ''), exp: String(G.money.exp || ''), claims: String(G.money.claims || '') } : {}) : {};
     const FIELD = (k, label, hint) => G && k in GKEYS
       ? `<label class="f">${label} <span class="tiny">${t('from godown')}</span><input value="${esc(GKEYS[k])}" disabled></label>`
       : `<label class="f">${label}${hint ? ` <span class="tiny">${hint}</span>` : ''}<input data-k="${k}" inputmode="decimal" value="${esc(cur.f[k] ?? '')}" ${locked ? 'disabled' : ''}></label>`;
@@ -412,7 +415,7 @@
         <div class="list">${pays.length ? pays.map(p => `<div class="row" data-pay="${esc(p.id)}"><div class="main"><b>${esc(p.shop)}</b><small>${esc(modeTxt(p.mode))}${p.status === 'cancelled' ? ` · <span class="neg">${t('Cancelled')}</span>` : ''}${p.pending ? ` · <span class="neg">${t('sync pending')}</span>` : ''}</small></div><div class="amt">${money(p.amount)}</div></div>`).join('') : `<p class="empty" style="padding:8px">${t('No old credit collected today.')}</p>`}</div>
       </div>
       <div class="card"><h3>${t("Day's account")}</h3>
-        ${G ? `<p class="banner" style="margin:0 0 10px">${t('Godown entered the return: {pcs} pcs back, {dmg} pcs damaged. RTN / DMG come from there.', { pcs: fmt(G.rtnPcs), dmg: fmt(G.dmgPcs) })}${boss ? ' ' + t('To change it, use the Return tab.') : ''}</p>` : ''}
+        ${G ? `<p class="banner" style="margin:0 0 10px">${t('Godown entered the return: {pcs} pcs back, {dmg} pcs damaged. RTN / DMG come from there.', { pcs: fmt(G.rtnPcs), dmg: fmt(G.dmgPcs) })}${G.money ? ' ' + t('Cash, cheque, GPay, expense and claims also come from the godown entry.') : ''}${boss ? ' ' + t('To change it, use the Godown entry tab.') : ''}</p>` : ''}
         <div class="fields">${FIELD('prs', 'PRS', t("(yesterday's return)"))}${FIELD('rtn', 'RTN', t("(today's return)"))}${FIELD('e20', t('20/- packets'))}${FIELD('dmg7', t('DMG ₹7 pcs'))}${FIELD('dmg416', t('DMG ₹4.16 pcs'))}${FIELD('diffr', t('DIFFR ₹'))}${FIELD('exp', t('Expenses (EXP) ₹'))}${FIELD('claims', t('CLAIMS ₹'))}${boss ? FIELD('adj', t('ADJ (−) ₹')) : ''}</div>
         <details class="more" ${MONEY_KEYS.some(k => !C.blank(cur.f[k])) ? 'open' : ''}><summary>${t('Money without a bill (if any)')}</summary>
           <p class="tiny" style="margin:2px 0 8px">${t('Money from bills and credit collected is added automatically. Write here only what has no bill in the app.')}</p>
@@ -763,8 +766,9 @@
       return `<tr class="click" data-sid="${s.id}"><td class="l stick">${esc(s.name)}</td><td class="n">${fmtZ(R.ctn, R.ctn % 1 ? 1 : 0)}</td><td class="n">${R.hasAny ? fmt(R.amount) : ''}</td><td class="n">${d.bills ? d.bills + ' · ' + fmt(d.billTotal) : ''}</td><td class="n">${fmtZ(coll)}</td><td class="n">${fmtZ(R.v.credit)}</td><td class="n ${R.short < -0.5 ? 'neg' : ''}">${R.hasAny ? fmt(R.short) : ''}</td><td>${st2 ? `<span class="pill ${st2}">${statusTxt(st2)}</span>` : ''}</td><td class="n ${sh.final < 0 ? 'neg' : ''}">${fmt(sh.final)}</td></tr>`;
     }).join('');
     const mt = sheets.reduce((a, x) => { a.amt += x.sh.tot.amount; a.short += x.sh.tot.short; a.coll += x.sh.tot.v.cash + x.sh.tot.v.gpay + x.sh.tot.v.cheq + x.sh.tot.v.fpay; return a; }, { amt: 0, short: 0, coll: 0 });
+    const unm = new Set(); (m.loading || []).forEach(r => ((r.data && r.data.unmapped) || []).forEach(n => unm.add(n)));
     const pendingSubmit = sheets.filter(({ s, sh }) => { const R = sh.rows.find(r => r.iso === date); return R.hasAny && ((dly[date + '|' + s.id] || {}).status || 'draft') !== 'approved'; }).length;
-    $('#db').innerHTML = `<div class="stats"><div class="stat"><span>${t("Day's sale")}</span><b>${money(T.amt)}</b></div><div class="stat"><span>${t("Day's collection")}</span><b>${money(T.coll)}</b></div><div class="stat"><span>${t("Day's short")}</span><b class="${T.short < -0.5 ? 'neg' : ''}">${fmt(T.short)}</b></div><div class="stat"><span>${t('Waiting for approval')}</span><b>${pendingSubmit}</b></div>
+    $('#db').innerHTML = `${unm.size ? `<div class="banner red">${t('{n} products have no register column, so their value is not in the account: {list}', { n: unm.size, list: esc([...unm].slice(0, 6).join(', ')) })} — ${t('Settings → Products')}</div>` : ''}<div class="stats"><div class="stat"><span>${t("Day's sale")}</span><b>${money(T.amt)}</b></div><div class="stat"><span>${t("Day's collection")}</span><b>${money(T.coll)}</b></div><div class="stat"><span>${t("Day's short")}</span><b class="${T.short < -0.5 ? 'neg' : ''}">${fmt(T.short)}</b></div><div class="stat"><span>${t('Waiting for approval')}</span><b>${pendingSubmit}</b></div>
       <div class="stat"><span>${t('{month} sale', { month: monthName(ym) })}</span><b>${money(mt.amt)}</b></div><div class="stat"><span>${t('Month short')}</span><b class="${mt.short < -0.5 ? 'neg' : ''}">${fmt(mt.short)}</b></div><div class="stat hl"><span>${t('Total due from shops')}</span><b>${money(shops.reduce((a, s) => a + Math.max(s.due, 0), 0))}</b></div></div>
       <div class="tw"><table class="g"><thead><tr><th class="stick" style="text-align:left">${t('Salesman')}</th><th class="n">Ctn</th><th class="n">${t('Amount')}</th><th class="n">${t('Bills')}</th><th class="n">${t('Collection')}</th><th class="n">${t('Credit')}</th><th class="n">${t('Short')}</th><th>${t('Status')}</th><th class="n">${t('Balance')}</th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td class="stick">${t('Total')}</td><td class="n">${fmtZ(T.ctn)}</td><td class="n">${fmt(T.amt)}</td><td class="n">${fmtZ(T.billed)}</td><td class="n">${fmt(T.coll)}</td><td></td><td class="n">${fmt(T.short)}</td><td></td><td class="n">${fmt(sheets.reduce((a, x) => a + x.sh.final, 0))}</td></tr></tfoot></table></div>
@@ -780,73 +784,6 @@
   }
 
   /* ---- loading grid ---- */
-  BOSS.loading = async function () {
-    const v = $('#view'), tok = navTok;
-    const date = S.opts.date || S.date; S.date = date;
-    const ym = date.slice(0, 7);
-    v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Loading')}</h2><span class="sp"></span><button class="btn sm" id="lp">‹</button><input type="date" id="ld" value="${date}" style="width:auto"><button class="btn sm" id="ln">›</button><button class="btn sm" id="copy">${t('Same as previous day')}</button></div><div id="lb"><p class="tiny">${t('Loading…')}</p></div></div>`;
-    $('#lp').onclick = () => go('loading', { date: addDays(date, -1) }); $('#ln').onclick = () => go('loading', { date: addDays(date, 1) });
-    $('#ld').onchange = e => e.target.value && go('loading', { date: e.target.value });
-    const m = await bossMonth(ym, true);
-    if (tok !== navTok) return;                 // user moved to another screen meanwhile
-    const master = (m.master && m.master.master) || S.master || C.defaultMaster();
-    const day = {}; (m.loading || []).forEach(r => { if (r.date === date) day[r.sid] = r.data; });
-    qOps('saveLoading', p => p.date === date).forEach(o => day[o.payload.sid] = { c: o.payload.c, loose: o.payload.loose });
-    const slots = master.slots.map((s, i) => ({ s, i })).filter(x => x.s.label);
-    const sms = S.salesmen;
-    let h = `<div class="tw"><table class="g ${isGodown() ? 'nomoney' : ''}" id="lg"><thead><tr><th class="stick" style="text-align:left">${t('Salesman')}</th>${slots.map(({ s }) => `<th><span class="sw" style="background:#${esc(s.color || 'DDD')}"></span>${esc(s.label)}</th>`).join('')}${C.GROUPS.map(g => `<th title="${t('Loose pieces')}">${g.name} pcs</th>`).join('')}<th class="n">Ctn</th><th class="n val">${t('Value')}</th></tr></thead><tbody>`;
-    sms.forEach(s => {
-      const L = day[s.id] || {};
-      h += `<tr data-sid="${s.id}"><td class="l stick">${esc(s.name)}</td>${slots.map(({ i }) => `<td style="padding:0"><input class="ci" inputmode="decimal" data-i="${i}" value="${esc((L.c || [])[i] || '')}"></td>`).join('')}${C.GROUPS.map(g => `<td style="padding:0"><input class="ci" inputmode="numeric" data-g="${g.id}" value="${esc((L.loose || {})[g.id] || '')}"></td>`).join('')}<td class="n" data-o="ctn"></td><td class="n" data-o="val"></td></tr>`;
-    });
-    h += `</tbody><tfoot><tr><td class="stick">${t('Total')}</td>${slots.map(({ i }) => `<td class="n" data-t="${i}"></td>`).join('')}${C.GROUPS.map(g => `<td class="n" data-t="${g.id}"></td>`).join('')}<td class="n" data-t="ctn"></td><td class="n" data-t="val"></td></tr></tfoot></table></div>
-      <p class="tiny">${t("Every change saves itself and shows on the salesman's phone right away.")}</p>`;
-    $('#lb').innerHTML = sms.length ? h : `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`;
-    if (!isBoss()) {             // godown: an approved day is locked
-      const appr = new Set((m.daily || []).filter(d => d.date === date && d.status === 'approved').map(d => d.sid));
-      $$('#lg tbody tr').forEach(tr => { if (appr.has(tr.dataset.sid)) { $$('input', tr).forEach(i => i.disabled = true); tr.title = t('Approved — only the manager can change it'); } });
-    }
-    const rowData = tr => { const c = new Array(C.SLOT_COUNT).fill(''); $$('input[data-i]', tr).forEach(inp => c[+inp.dataset.i] = inp.value.trim()); const loose = {}; $$('input[data-g]', tr).forEach(inp => loose[inp.dataset.g] = inp.value.trim()); return { c, loose }; };
-    const totals = () => {
-      const tc = {}, tl = {}; let tctn = 0, tval = 0;
-      $$('#lg tbody tr').forEach(tr => {
-        const d = rowData(tr), lv = C.loadingValue(master, d);
-        tr.querySelector('[data-o=ctn]').textContent = fmtZ(lv.ctn, lv.ctn % 1 ? 1 : 0); tr.querySelector('[data-o=val]').textContent = fmtZ(lv.value);
-        tctn += lv.ctn; tval += lv.value; d.c.forEach((x, i) => tc[i] = (tc[i] || 0) + C.num(x)); C.GROUPS.forEach(g => tl[g.id] = (tl[g.id] || 0) + C.num(d.loose[g.id]));
-      });
-      $$('#lg tfoot [data-t]').forEach(td => { const k = td.dataset.t; td.textContent = k === 'ctn' ? fmtZ(tctn) : k === 'val' ? fmtZ(tval) : (k in tl ? fmtZ(tl[k]) : fmtZ(tc[k] || 0, 1).replace(/\.0$/, '')); });
-    };
-    totals();
-    const timers = {};
-    $$('#lg input.ci').forEach(inp => { markExpr(inp); inp.addEventListener('input', () => {
-      markExpr(inp); totals();
-      const tr = inp.closest('tr'), sid = tr.dataset.sid;
-      clearTimeout(timers[sid]); timers[sid] = setTimeout(() => { const d = rowData(tr); A.write('saveLoading', { date, sid, c: d.c, loose: d.loose, labels: master.slots.map(s => s.label) }, `${t('Loading')} ${smName(sid)} ${date}`); }, 700);
-    }); });
-    gridKeys($('#lg'));
-    $('#copy').onclick = async () => {
-      const prev = addDays(date, -1); const pm = await bossMonth(prev.slice(0, 7), true);
-      const pr = (pm.loading || []).filter(r => r.date === prev);
-      if (!pr.length) return toast(t('No loading found for {date}', { date: prev }));
-      confirmBox(t('Copy the previous day?'), t("{prev}'s loading will be copied to {date} (what is filled now will change).", { prev, date }), t('Copy'), () => {
-        pr.forEach(r => A.write('saveLoading', { date, sid: r.sid, c: r.data.c, loose: r.data.loose, labels: master.slots.map(s => s.label) }, `${t('Loading')} ${smName(r.sid)} ${date}`));
-        setTimeout(() => go('loading', { date }), 300);
-      });
-    };
-  };
-  function gridKeys(table) {
-    if (!table) return;
-    table.addEventListener('keydown', e => {
-      const tg = e.target; if (!tg.classList.contains('ci')) return;
-      const td = tg.closest('td'), tr = tg.closest('tr'), ci = [...tr.children].indexOf(td);
-      let nx = null;
-      if (e.key === 'Enter' || e.key === 'ArrowDown') { const r = tr.nextElementSibling; nx = r && r.children[ci] && r.children[ci].querySelector('input'); }
-      else if (e.key === 'ArrowUp') { const r = tr.previousElementSibling; nx = r && r.children[ci] && r.children[ci].querySelector('input'); }
-      if (nx) { e.preventDefault(); nx.focus(); nx.select(); }
-    });
-    table.addEventListener('focusin', e => { if (e.target.classList.contains('ci')) setTimeout(() => e.target.select(), 0); });
-  }
-
   /* ---- salesman month sheet + balance ---- */
   BOSS.sheet = async function () {
     const v = $('#view'), tok = navTok;
@@ -912,9 +849,16 @@
     const mb = monthBar('pm', ym, n => go('purchase', { ym: n }), `<span class="sp"></span><button class="btn sm" id="pman">+ ${t('Manual bill')}</button><button class="btn sm primary" id="ppdf">+ ${t('Invoice PDF')}</button><input type="file" id="pfile" accept="application/pdf,.pdf" multiple hidden>`);
     v.innerHTML = `<div class="view"><h2>${t('Purchase & stock')}</h2>${mb.html}<div id="pb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     mb.bind();
-    const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, true)]);
+    const [list, m, ins] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, true), A.read('stockIns', {}, 'stockin_all').catch(() => [])]);   // all months: a bill can be counted in the godown days later
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
+    const word = s2 => String(s2 || '').toUpperCase().replace(/[^A-Z]/g, ' ').trim().split(/\s+/)[0] || '';
+    const godownCtn = b => {                    // what the godown keeper counted for this bill
+      const nb = String(b.billNo || '').toUpperCase().replace(/\s/g, '');
+      let hit = ins.filter(x => x.kind !== 'opening' && nb && String(x.billNo || '').toUpperCase().replace(/\s/g, '') === nb);
+      if (!hit.length) hit = ins.filter(x => x.kind !== 'opening' && !x.billNo && x.date === b.date && word(x.company) === word(b.supplier));
+      return hit.length ? hit.reduce((a, x) => a + C.num(x.ctn), 0) : null;
+    };
     $('#ppdf').onclick = () => $('#pfile').click();
     $('#pman').onclick = () => manualPurchase(ym, master);
     $('#pfile').onchange = async e => {
@@ -938,8 +882,8 @@
     };
     const tot = list.reduce((a, b) => a + C.num(b.total), 0), ctn = list.reduce((a, b) => a + (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0), 0);
     $('#pb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Bills')}</span><b>${list.length}</b></div><div class="stat"><span>${t('Cartons')}</span><b>${fmt(ctn)}</b></div><div class="stat hl"><span>${t('Purchase total')}</span><b>${money(tot)}</b></div></div>
-      <div class="card"><div class="list">${list.sort((a, b) => b.date.localeCompare(a.date)).map(b => `<div class="row" data-id="${esc(b.id)}"><div class="main"><b>${esc(b.supplier)} · ${esc(b.billNo)}</b><small>${esc(b.date)} · ${fmt((b.items || []).reduce((x, it) => x + C.num(it.ctn), 0))} ctn${b.direct ? ' · ' + t('direct dispatch') : ''}${(b.items || []).some(it => !(it.slot >= 0)) ? ` · <span class="neg">${t('column not set')}</span>` : ''}</small></div><div class="amt">${money(C.num(b.total))}</div></div>`).join('') || `<p class="empty">${t('No purchase this month')}</p>`}</div></div>
-      <h3>${t('Stock this month')}</h3>${stockTable(master, list, m)}`;
+      <div class="card"><div class="list">${list.sort((a, b) => b.date.localeCompare(a.date)).map(b => `<div class="row" data-id="${esc(b.id)}"><div class="main"><b>${esc(b.supplier)} · ${esc(b.billNo)}</b><small>${esc(b.date)} · ${fmt((b.items || []).reduce((x, it) => x + C.num(it.ctn), 0))} ctn${b.direct ? ' · ' + t('direct dispatch') : ''}${(b.items || []).some(it => !(it.slot >= 0)) ? ` · <span class="neg">${t('column not set')}</span>` : ''}${b.direct ? '' : (() => { const g = godownCtn(b), bc = (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0); return g === null ? ` · <span class="neg">${t('godown has not entered it')}</span>` : Math.abs(g - bc) < 0.05 ? ` · <span class="pos">${t('godown ✓ {n} ctn', { n: fmt(g, g % 1 ? 2 : 0) })}</span>` : ` · <span class="neg">${t('godown counted {n} ctn (difference {d})', { n: fmt(g, g % 1 ? 2 : 0), d: fmt(g - bc, 2) })}</span>`; })()}</small></div><div class="amt">${money(C.num(b.total))}</div></div>`).join('') || `<p class="empty">${t('No purchase this month')}</p>`}</div></div>
+      <p class="tiny">${t('Each bill is matched with the godown keeper\'s "Stock in" entry by bill number (or same date + company) — a difference means the cartons counted in the godown do not match the bill.')}</p>`;
     $$('#pb [data-id]').forEach(r => r.onclick = () => editPurchase(list.find(b => b.id === r.dataset.id), master, true));
   };
   /** A PDF that has no readable text (a photo scanned to PDF) or an unknown layout → offer the manual bill */
@@ -1070,6 +1014,7 @@
       <div class="card"><h3>${t('Language')} <span class="sp"></span>${langSelect('slang')}</h3><p class="tiny" style="margin:-4px 0 0">${t('Each phone remembers its own language.')}</p></div>
       <div class="card"><h3>${t('Excel for the CA')}</h3><p class="muted" style="margin-top:-4px">${t('Same format as the old DIAMOND register: LOADING, one sheet per salesman, CREDITS, DAILY CASH, PURCHASE.')}</p>${mb.html}<button class="btn yellow" id="exp">${t('Export {month} Excel', { month: monthName(ym) })}</button></div>
       <div class="card" id="usersCard"></div>
+      <div class="card" id="prodCard"><p class="tiny">${t('Loading…')}</p></div>
       <div class="card"><h3>${t('Products & rates')} · ${monthName(ym)} <span class="sp"></span><button class="btn sm primary" id="msave">${t('Save rates')}</button></h3><p class="tiny" style="margin-top:-4px">${t('These rates are for this month. A new month copies the previous month.')}</p><div id="mbox"><p class="tiny">${t('Loading…')}</p></div></div></div>`;
     mb.bind();
     $('#slang').onchange = e => { I.setLang(e.target.value); renderShell(); route(); };
@@ -1078,6 +1023,7 @@
     const m = await bossMonth(ym, true);
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = JSON.parse(JSON.stringify((m.master && m.master.master) || S.master || C.defaultMaster()));
+    productsCard(master).catch(e => { const b = $('#prodCard'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
     const gopt = g => [['IND', t('Own rate')], ...C.GROUPS.map(x => [x.id, t('{name} group', { name: x.name })])].map(([id, n]) => `<option value="${id}" ${id === g ? 'selected' : ''}>${n}</option>`).join('');
     $('#mbox').innerHTML = `<div class="grid3" style="margin-bottom:10px">${C.GROUPS.map(g => `<label class="f">${t('{name} group ₹/pc', { name: g.name })}<input data-gr="${g.id}" inputmode="decimal" value="${master.groupRates[g.id]}"></label>`).join('')}<label class="f">${t('20/- deduction ₹')}<input id="r20" inputmode="decimal" value="${master.rate20}"></label></div>
       <div class="tw" style="max-height:60vh"><table class="g"><thead><tr><th>Col</th><th style="text-align:left">${t('Label')}</th><th>${t('Pcs/ctn')}</th><th>${t('Group')}</th><th>${t('Rate ₹/pc')}</th><th class="n">₹/ctn</th></tr></thead><tbody>
@@ -1129,6 +1075,7 @@
       S.salesmen = chain[0].salesmen || S.salesmen;
       const st = buildState(chain);
       const { wb, fileName } = C.buildWorkbook(window.ExcelJS, st, ym, { todayIso: todayIso() });
+      addGodownSheet(wb, chain[0]);
       const buf = await wb.xlsx.writeBuffer();
       download(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), fileName);
       toast(t('Downloaded: {file}', { file: fileName }));
@@ -1137,127 +1084,427 @@
   }
 
   /* ============================================================
-     GODOWN KEEPER — loading, evening return/damage, stock
-     (admin / manager see the same Return screen, with ₹)
+     GODOWN KEEPER — stock in, flavour-wise loading, evening entry
+     (return / damage / cash / cheque / GPay / expense / claims), stock.
+     Admin / manager use the same screens.
      ============================================================ */
   const GODOWN = {};
-  GODOWN.loading = BOSS.loading;
-  const slotPcs = (sl, c, p) => C.num(c) * (+sl.pcs || 0) + C.num(p);
+  const DMG_CATS = [{ cat: '5', label: '₹5' }, { cat: '10', label: '₹10' }, { cat: '20', label: '₹20' }, { cat: '50', label: '₹50' }, { cat: 'x1', label: '' }, { cat: 'x2', label: '' }];
+  const pcsOf = (pr, q) => (q ? C.num(q.c) * (+pr.pkg || 0) + C.num(q.p) : 0);
+  const ctnTxt = (pcs, pkg) => { if (!pkg) return fmt(pcs) + ' pcs'; const neg = pcs < 0, a = Math.abs(pcs), c = Math.floor(a / pkg), p = Math.round(a - c * pkg); return (neg ? '−' : '') + (c ? c + ' ctn' : '') + (c && p ? ' + ' : '') + (p || !c ? p + ' pcs' : ''); };
+  const skuCtn = (sku, byId) => Object.keys(sku || {}).reduce((a, id) => { const pr = byId[id]; return a + (pr && pr.pkg ? pcsOf(pr, sku[id]) / pr.pkg : 0); }, 0);
+  const clone = o => JSON.parse(JSON.stringify(o || {}));
+
+  async function loadProducts(force) {
+    if (S.products && !force) return S.products;
+    try { S.products = await A.read('products', {}, 'products'); } catch (e) { S.products = A.cached('products') || []; }
+    S.prodById = {}; S.products.forEach(p => { S.prodById[p.id] = p; });
+    return S.products;
+  }
+  async function loadStock() { try { return await A.read('stock', {}, 'stock'); } catch (e) { return A.cached('stock') || []; } }
   function godownFor(m, date, sid) {
     const ops = qOps('saveGodown', p => p.date === date && p.sid === sid);
-    if (ops.length) { const p = ops[ops.length - 1].payload; return { rows: p.rows || [], note: p.note || '', pending: true }; }
+    if (ops.length) { const p = ops[ops.length - 1].payload; return Object.assign({ v: 2, pending: true }, clone(p), { money: p.money ? Object.assign({ gpayList: p.money.gpay }, clone(p.money)) : null }); }
     return (m.godown || []).find(g => g.date === date && g.sid === sid) || null;
   }
   function loadingFor(m, date, sid) {
     const ops = qOps('saveLoading', p => p.date === date && p.sid === sid);
-    if (ops.length) { const p = ops[ops.length - 1].payload; return { c: p.c || [], loose: p.loose || {} }; }
+    if (ops.length) { const p = ops[ops.length - 1].payload; return p.sku ? { sku: p.sku, pending: true } : { c: p.c || [], loose: p.loose || {}, pending: true }; }
     return ((m.loading || []).find(r => r.date === date && r.sid === sid) || {}).data || null;
   }
+  const oldCtn = L => (L && !L.sku ? (L.c || []).reduce((a, x) => a + C.num(x), 0) : 0);
+  function smPicker(sms, sid, sub) { return `<div class="smpick" id="smp">${sms.map(x => { const s = sub(x.id); return `<button data-sid="${esc(x.id)}" class="${x.id === sid ? 'on' : ''} ${s.done ? 'done' : ''}">${esc(x.name)}<small>${esc(s.txt)}</small></button>`; }).join('')}</div>`; }
+  function noProducts(box) {
+    box.innerHTML = `<div class="banner">${isBoss() ? t('Add the flavour list first: Settings → Products → Import Excel.') : t('The admin has not added the product list yet.')}</div>`;
+  }
 
-  BOSS.returns = GODOWN.returns = async function () {
+  /** flavour-wise list with two number boxes per product (cartons + pieces). */
+  function flavourList(box, o) {
+    const prods = o.products.filter(p => p.active !== false);
+    let q = '', only = !!o.onlyFilled;
+    const has = id => o.qty[id] && (C.num(o.qty[id].c) || C.num(o.qty[id].p));
+    box.innerHTML = `<div class="bar" style="gap:8px;margin-bottom:6px"><input class="fq" placeholder="${t('Search product')}" autocomplete="off" style="flex:1">
+        <label class="tiny" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" class="fonly" style="width:auto" ${only ? 'checked' : ''}> ${esc(o.onlyLabel || t('Only filled'))}</label></div>
+      <div class="fhead"><span>${t('Product')}</span><span>${esc(o.c1 || 'Ctn')}</span><span>${esc(o.c2 || 'Pcs')}</span></div><div class="flist"></div>`;
+    const list = $('.flist', box);
+    const draw = () => {
+      const ql = q.toLowerCase();
+      const vis = prods.filter(p => (!ql || (p.name + ' ' + p.category).toLowerCase().includes(ql)) && (!only || has(p.id) || (o.keep && o.keep(p.id))));
+      let cat = null, h = '';
+      vis.forEach(p => {
+        if (p.category !== cat) { cat = p.category; h += `<div class="fcat">${esc(cat || '—')}</div>`; }
+        const v = o.qty[p.id] || {};
+        h += `<div class="frow ${has(p.id) ? 'has' : ''}" data-id="${esc(p.id)}"><div class="nm"><b>${esc(p.name)}</b><small>${o.info ? o.info(p) : `₹${fmt(p.mrp)} · ${p.pkg}/ctn`}</small></div>
+          <input data-f="c" inputmode="decimal" value="${esc(v.c || '')}" ${o.locked ? 'disabled' : ''} aria-label="Ctn"><input data-f="p" inputmode="numeric" value="${esc(v.p || '')}" ${o.locked ? 'disabled' : ''} aria-label="Pcs"></div>`;
+      });
+      list.innerHTML = h || `<p class="empty">${esc(o.empty || t('No product found'))}</p>`;
+      $$('.frow', list).forEach(row => { const id = row.dataset.id;
+        $$('input', row).forEach(inp => inp.oninput = () => { const cur = o.qty[id] = o.qty[id] || { c: '', p: '' }; cur[inp.dataset.f] = inp.value.trim(); if (!cur.c && !cur.p) delete o.qty[id]; markExpr(inp); row.classList.toggle('has', !!has(id)); o.onChange && o.onChange(); }); });
+    };
+    $('.fq', box).oninput = e => { q = e.target.value.trim(); draw(); };
+    $('.fonly', box).onchange = e => { only = e.target.checked; draw(); };
+    draw();
+    return { redraw: draw };
+  }
+
+  /* ---- 1. stock received from the company ---- */
+  BOSS.stockin = GODOWN.stockin = async function () {
+    const v = $('#view'), tok = navTok;
+    const ym = S.opts.ym || S.date.slice(0, 7);
+    if (S.opts.edit) return stockInForm(S.opts.edit, ym);
+    const mb = monthBar('si', ym, n => go('stockin', { ym: n }), `<span class="sp"></span><button class="btn sm" id="sio">+ ${t('Opening stock')}</button><button class="btn sm primary" id="sin">+ ${t('Stock received')}</button>`);
+    v.innerHTML = `<div class="view"><h2>${t('Stock in')}</h2>${mb.html}<div id="sib"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    mb.bind();
+    $('#sin').onclick = () => go('stockin', { ym, edit: { kind: 'purchase' } });
+    $('#sio').onclick = () => go('stockin', { ym, edit: { kind: 'opening' } });
+    let list = [];
+    try { list = await A.read('stockIns', { ym }, 'stockin_' + ym); } catch (e) { list = A.cached('stockin_' + ym) || []; }
+    await loadProducts();
+    if (tok !== navTok) return;
+    const queued = qOps('saveStockIn').map(o => Object.assign(clone(o.payload.stockIn), { pending: true }));
+    const map = new Map(list.map(x => [x.id, x])); queued.forEach(x => { if (String(x.date).slice(0, 7) === ym) map.set(x.id, Object.assign({}, map.get(x.id), x, { ctn: skuCtn(x.sku, S.prodById) })); });
+    const rows = [...map.values()].sort((a, b) => b.date.localeCompare(a.date));
+    const tot = rows.filter(r => r.kind !== 'opening').reduce((a, r) => a + C.num(r.ctn), 0);
+    $('#sib').innerHTML = `<div class="stats"><div class="stat"><span>${t('Entries')}</span><b>${rows.length}</b></div><div class="stat hl"><span>${t('Cartons received')}</span><b>${fmt(tot, tot % 1 ? 2 : 0)}</b></div></div>
+      <div class="card"><div class="list">${rows.map(r => `<div class="row" data-id="${esc(r.id)}"><div class="main"><b>${esc(r.kind === 'opening' ? t('Opening stock') : r.company)}${r.billNo ? ' · ' + esc(r.billNo) : ''}</b><small>${esc(r.date)}${r.updatedBy ? ' · ' + esc(r.updatedBy) : ''}${r.pending ? ` · <span class="neg">${t('sync pending')}</span>` : ''}</small></div><div class="amt">${fmt(C.num(r.ctn), C.num(r.ctn) % 1 ? 2 : 0)} ctn</div></div>`).join('') || `<p class="empty">${t('No stock entry this month.')}</p>`}</div></div>`;
+    $$('#sib [data-id]').forEach(r => r.onclick = () => go('stockin', { ym, edit: clone(map.get(r.dataset.id)) }));
+  };
+  async function stockInForm(x, ym) {
+    const v = $('#view'), tok = navTok;
+    v.innerHTML = `<div class="view"><p class="tiny">${t('Loading…')}</p></div>`;
+    const prods = await loadProducts();
+    let companies = [];
+    try { companies = [...new Set((await A.read('stockIns', {}, 'stockin_all')).map(r => r.company).filter(c => c && c !== 'OPENING STOCK'))]; } catch (e) { companies = []; }
+    if (tok !== navTok) return;
+    const e = Object.assign({ id: '', date: todayIso(), kind: 'purchase', company: '', billNo: '', sku: {} }, clone(x));
+    const isNew = !e.id; if (isNew) e.id = A.uid('in');
+    const locked = !isNew && !isBoss() && e.date < todayIso();
+    const opening = e.kind === 'opening';
+    v.innerHTML = `<div class="view"><div class="bar"><button class="btn sm" id="sback">‹ ${t('Back')}</button><h2 style="margin:0">${opening ? t('Opening stock') : t('Stock received')}</h2></div>
+      ${locked ? `<div class="banner">${t('Only the manager can change an older entry')}</div>` : ''}
+      ${opening ? `<p class="tiny">${t('Count everything lying in the godown once, on the day you start. After that only enter what the company sends.')}</p>` : ''}
+      <div class="card"><div class="grid3"><label class="f">${t('Date')}<input type="date" id="sdt" value="${esc(e.date)}" ${locked ? 'disabled' : ''}></label>
+        ${opening ? '' : `<label class="f">${t('Company')}<input id="sco" list="colist" value="${esc(e.company)}" ${locked ? 'disabled' : ''} placeholder="Prataap Snacks"><datalist id="colist">${[...new Set(['Prataap Snacks', 'Quest Telecom', ...companies])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+        <label class="f">${t('Bill no')} <span class="tiny">(${t('optional')})</span><input id="sbn" value="${esc(e.billNo || '')}" ${locked ? 'disabled' : ''}></label>`}</div></div>
+      <div class="card" id="sfl"></div>
+      <div class="card totalbar"><div class="kv tot" style="margin-top:0;border-top:0"><span>${t('Total')}</span><b id="stot"></b></div>
+        <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap">${!isNew && !locked ? `<button class="btn danger" id="sdel">${t('Delete')}</button>` : ''}<button class="btn primary" id="ssave" ${locked ? 'disabled' : ''}>${t('Save')}</button></div></div></div>`;
+    $('#sback').onclick = () => go('stockin', { ym });
+    if (!prods.length) return noProducts($('#sfl'));
+    const totDraw = () => { const c = skuCtn(e.sku, S.prodById); $('#stot').textContent = `${fmt(c, c % 1 ? 2 : 0)} ctn · ${t('{n} lines', { n: Object.keys(e.sku).length })}`; };
+    flavourList($('#sfl'), { products: prods, qty: e.sku, locked, onlyFilled: !isNew, onChange: totDraw });
+    totDraw();
+    const ss = $('#ssave'); if (ss) ss.onclick = () => {
+      if ($$('#sfl input.bad').length) return toast(t('A number in a red box is wrong'));
+      e.date = $('#sdt').value; if (!opening) { e.company = $('#sco').value.trim(); e.billNo = $('#sbn').value.trim(); }
+      if (!e.date) return toast(t('Enter the date'));
+      if (!opening && !e.company) return toast(t('Enter the company name'));
+      if (!Object.keys(e.sku).length) return toast(t('Fill at least one line'));
+      A.write('saveStockIn', { stockIn: { id: e.id, date: e.date, kind: e.kind, company: opening ? '' : e.company, billNo: e.billNo || '', sku: e.sku } }, `${t('Stock in')} ${opening ? t('Opening stock') : e.company} ${e.date}`);
+      toast(t('Saved')); go('stockin', { ym: e.date.slice(0, 7) });
+    };
+    const sd = $('#sdel'); if (sd) sd.onclick = () => confirmBox(t('Delete this entry?'), esc((e.company || t('Opening stock')) + ' · ' + e.date), t('Delete'), async () => {
+      try { await A.call('deleteStockIn', { id: e.id }); toast(t('Deleted')); go('stockin', { ym }); } catch (err) { toast(errMsg(err)); }
+    }, true);
+  }
+
+  /* ---- 2. flavour-wise loading per salesman ---- */
+  BOSS.loading = GODOWN.loading = async function () {
     const v = $('#view'), tok = navTok;
     const date = S.opts.date || S.date; S.date = date;
     const ym = date.slice(0, 7);
-    v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Return')}</h2><span class="sp"></span><button class="btn sm" id="rp">‹</button><input type="date" id="rd" value="${date}" style="width:auto"><button class="btn sm" id="rn">›</button></div><div id="rb"><p class="tiny">${t('Loading…')}</p></div></div>`;
-    $('#rp').onclick = () => go('returns', { date: addDays(date, -1) }); $('#rn').onclick = () => go('returns', { date: addDays(date, 1) });
-    $('#rd').onchange = e => e.target.value && go('returns', { date: e.target.value });
-    const m = await bossMonth(ym, true);
-    if (tok !== navTok) return;                 // user moved to another screen meanwhile
-    if (S.view !== 'returns' || S.date !== date) return;
-    const master = (m.master && m.master.master) || S.master || C.defaultMaster();
+    v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Loading')}</h2><span class="sp"></span><button class="btn sm" id="lp">‹</button><input type="date" id="ld" value="${date}" style="width:auto"><button class="btn sm" id="ln">›</button></div><div id="lb"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    $('#lp').onclick = () => go('loading', { date: addDays(date, -1) }); $('#ln').onclick = () => go('loading', { date: addDays(date, 1) });
+    $('#ld').onchange = e => e.target.value && go('loading', { date: e.target.value });
+    const [m, prods, stock] = await Promise.all([bossMonth(ym, true), loadProducts(), loadStock()]);
+    if (tok !== navTok) return;
     const sms = S.salesmen || [];
-    if (!sms.length) { $('#rb').innerHTML = `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`; return; }
-    const pick = [S.opts.sid, S.retSid].find(id => id && sms.some(x => x.id === id)) || (sms.find(x => loadingFor(m, date, x.id)) || sms[0]).id;
-    const sid = S.retSid = pick;
+    if (!sms.length) { $('#lb').innerHTML = `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`; return; }
+    if (!prods.length) return noProducts($('#lb'));
+    const sid = S.loadSid = [S.opts.sid, S.loadSid].find(id => id && sms.some(x => x.id === id)) || sms[0].id;
     const statusOf = id => ((m.daily || []).find(d => d.date === date && d.sid === id) || {}).status;
-    const L = loadingFor(m, date, sid), G = godownFor(m, date, sid);
     const locked = statusOf(sid) === 'approved' && !isBoss();
-    const boss = isBoss();
-    const rs = {}; ((G && G.rows) || []).forEach(r => rs[r.slot] = { rc: r.rc || '', rp: r.rp || '', dp: r.dp || '' });
-    let note = (G && G.note) || '', showAll = false;
-    const loadedC = i => C.num(L && L.c && L.c[i]);
-    const looseOf = g => C.num(L && L.loose && L.loose[g]);
-    const slots = master.slots.map((sl, i) => ({ sl, i })).filter(x => x.sl.label && x.sl.pcs > 0);
-    const picker = sms.map(x => { const g = godownFor(m, date, x.id), l = loadingFor(m, date, x.id);
-      return `<button data-sid="${esc(x.id)}" class="${x.id === sid ? 'on' : ''} ${g ? 'done' : ''}">${esc(x.name)}<small>${g ? '✓ ' + t('Return done') : l ? t('Loaded') : t('No loading')}</small></button>`; }).join('');
-    const looseTxt = L ? C.GROUPS.filter(g => looseOf(g.id)).map(g => `${g.name}: ${looseOf(g.id)} pcs`).join(' · ') : '';
-    $('#rb').innerHTML = `<div class="smpick" id="smp">${picker}</div>
+    const L = loadingFor(m, date, sid);
+    const qty = clone(L && L.sku);
+    const left = {}; stock.forEach(x => { left[x.pid] = x.left; });
+    const sub = id => { const l = loadingFor(m, date, id); const c = l ? (l.sku ? skuCtn(l.sku, S.prodById) : oldCtn(l)) : 0; return { done: !!c, txt: c ? fmt(c, c % 1 ? 1 : 0) + ' ctn' : t('No loading') }; };
+    $('#lb').innerHTML = `${smPicker(sms, sid, sub)}
       ${locked ? `<div class="banner">${t('Approved — only the manager can change it')}</div>` : ''}
-      <div class="card"><h3>${esc(smName(sid))} <span class="sp"></span><label class="tiny" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rall" style="width:auto"> ${t('Show all products')}</label></h3>
-        ${looseTxt ? `<p class="tiny" style="margin:-4px 0 6px">${t('Loose pcs loaded')}: ${esc(looseTxt)}</p>` : ''}
-        <div class="rhead"><span>${t('Product')}</span><span>${t('Went')}</span><span>${t('Back ctn')}</span><span>${t('Back pcs')}</span><span>${t('Damage pcs')}</span></div>
-        <div id="rlist"></div>
-        <label class="f" style="margin-top:10px">${t('Note')}<input id="rnote" value="${esc(note)}" ${locked ? 'disabled' : ''} placeholder="${t('e.g. 2 packets torn')}"></label>
-        <div id="rsum" class="tiny" style="margin-top:10px"></div>
-        <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="rsave" ${locked ? 'disabled' : ''}>${t('Save')}</button><button class="btn primary" id="rnext" ${locked ? 'disabled' : ''}>${t('Save & next salesman')}</button></div>
-      </div>`;
-    $$('#smp button').forEach(b => b.onclick = () => go('returns', { date, sid: b.dataset.sid }));
-    if (G && G.pending) $('#rsum').insertAdjacentHTML('beforebegin', `<p class="tiny neg">${t('sync pending')}</p>`);
-    const rowHas = i => rs[i] && (C.num(rs[i].rc) || C.num(rs[i].rp) || C.num(rs[i].dp));
-    const over = x => { const r = rs[x.i]; if (!r) return false; const back = slotPcs(x.sl, r.rc, r.rp) + C.num(r.dp); return back > loadedC(x.i) * x.sl.pcs && !looseOf(x.sl.group); };
-    const sum = () => {
-      let rp = 0, dp = 0, rtn = 0, d7 = 0, d416 = 0, overN = 0;
-      slots.forEach(x => { const r = rs[x.i]; if (!r) return; const q = slotPcs(x.sl, r.rc, r.rp), d = C.num(r.dp), rate = rateOf(master, x.i);
-        rp += q; dp += d; rtn += q * rate; if (x.sl.group === 'AU') d7 += d; else if (x.sl.group === 'AS') d416 += d; else rtn += d * rate; if (over(x)) overN++; });
-      $('#rsum').innerHTML = `${t('Back')}: <b>${fmt(rp)} pcs</b> · ${t('Damage')}: <b>${fmt(dp)} pcs</b>` +
-        (boss ? ` · RTN <b>${money(r2(rtn))}</b>${d7 ? ` · DMG ₹7: ${fmt(d7)} pcs` : ''}${d416 ? ` · DMG ₹4.16: ${fmt(d416)} pcs` : ''}` : '') +
-        (overN ? `<br><span class="neg">${t('{n} products: more came back than went out — check once.', { n: overN })}</span>` : '');
-    };
-    const draw = () => {
-      const vis = slots.filter(x => showAll || loadedC(x.i) || rowHas(x.i));
-      $('#rlist').innerHTML = vis.map(x => { const r = rs[x.i] || {};
-        return `<div class="rprod ${rowHas(x.i) ? 'has' : ''} ${over(x) ? 'over' : ''}" data-i="${x.i}"><div class="nm"><b>${esc(x.sl.label)}</b><small>${x.sl.pcs} pcs/ctn</small></div><div class="gone">${fmtZ(loadedC(x.i), 1).replace(/\.0$/, '')}</div>
-          <input data-f="rc" inputmode="decimal" value="${esc(r.rc || '')}" ${locked ? 'disabled' : ''} aria-label="${t('Back ctn')}"><input data-f="rp" inputmode="numeric" value="${esc(r.rp || '')}" ${locked ? 'disabled' : ''} aria-label="${t('Back pcs')}"><input data-f="dp" inputmode="numeric" value="${esc(r.dp || '')}" ${locked ? 'disabled' : ''} aria-label="${t('Damage pcs')}"></div>`; }).join('')
-        || `<p class="empty">${t('No loading for this salesman on this day. Tick "Show all products" to enter a return anyway.')}</p>`;
-      $$('#rlist .rprod').forEach(row => { const i = +row.dataset.i;
-        $$('input', row).forEach(inp => inp.oninput = () => { rs[i] = rs[i] || { rc: '', rp: '', dp: '' }; rs[i][inp.dataset.f] = inp.value.trim(); markExpr(inp);
-          const x = slots.find(y => y.i === i); row.classList.toggle('has', !!rowHas(i)); row.classList.toggle('over', over(x)); sum(); }); });
-      sum();
-    };
-    draw();
-    $('#rall').onchange = e => { showAll = e.target.checked; draw(); };
-    $('#rnote').oninput = e => note = e.target.value;
+      ${L && !L.sku && oldCtn(L) ? `<div class="banner">${t('This day was filled the old way (register columns, {n} ctn). Saving here replaces it with flavour-wise loading.', { n: fmt(oldCtn(L)) })}</div>` : ''}
+      ${L && L.unmapped && L.unmapped.length && isBoss() ? `<div class="banner red">${t('{n} products have no register column, so their value is not in the account: {list}', { n: L.unmapped.length, list: esc(L.unmapped.slice(0, 6).join(', ')) })}</div>` : ''}
+      <div class="card" id="lfl"></div>
+      <div class="card totalbar"><div class="kv tot" style="margin-top:0;border-top:0"><span>${esc(smName(sid))}</span><b id="ltot"></b></div>
+        <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="lcopy" ${locked ? 'disabled' : ''}>${t('Same as previous day')}</button><button class="btn" id="lsave" ${locked ? 'disabled' : ''}>${t('Save')}</button><button class="btn primary" id="lnext" ${locked ? 'disabled' : ''}>${t('Save & next salesman')}</button></div></div>`;
+    $$('#smp button').forEach(b => b.onclick = () => go('loading', { date, sid: b.dataset.sid }));
+    const totDraw = () => { const c = skuCtn(qty, S.prodById); $('#ltot').textContent = `${fmt(c, c % 1 ? 2 : 0)} ctn · ${t('{n} lines', { n: Object.keys(qty).length })}`; };
+    const fl = flavourList($('#lfl'), { products: prods, qty, locked, onlyFilled: Object.keys(qty).length > 0, onChange: totDraw,
+      info: p => `₹${fmt(p.mrp)} · ${p.pkg}/ctn · ${t('stock')} ${left[p.id] !== undefined ? ctnTxt(left[p.id], p.pkg) : '—'}` });
+    totDraw();
     const save = next => {
-      if ($$('#rlist input.bad').length) return toast(t('A number in a red box is wrong'));
-      const rows = Object.keys(rs).filter(i => rowHas(i)).map(i => ({ slot: +i, rc: rs[i].rc, rp: rs[i].rp, dp: rs[i].dp }));
-      A.write('saveGodown', { date, sid, rows, note }, `${t('Return')} ${smName(sid)} ${date}`);
-      toast(rows.length ? t('Return saved') : t('Return cleared'));
-      const idx = sms.findIndex(x => x.id === sid);
-      if (next && idx < sms.length - 1) go('returns', { date, sid: sms[idx + 1].id }); else go('returns', { date, sid });
+      if ($$('#lfl input.bad').length) return toast(t('A number in a red box is wrong'));
+      A.write('saveLoading', { date, sid, sku: qty }, `${t('Loading')} ${smName(sid)} ${date}`);
+      toast(Object.keys(qty).length ? t('Loading saved') : t('Loading cleared'));
+      const i = sms.findIndex(x => x.id === sid);
+      go('loading', { date, sid: next && i < sms.length - 1 ? sms[i + 1].id : sid });
     };
-    $('#rsave').onclick = () => save(false);
-    $('#rnext').onclick = () => save(true);
+    $('#lsave').onclick = () => save(false); $('#lnext').onclick = () => save(true);
+    $('#lcopy').onclick = async () => {
+      const prev = addDays(date, -1);
+      const pm = prev.slice(0, 7) === ym ? m : await bossMonth(prev.slice(0, 7), true);
+      const P = loadingFor(pm, prev, sid);
+      if (!P || !P.sku) return toast(t('No loading found for {date}', { date: prev }));
+      Object.keys(qty).forEach(k => delete qty[k]); Object.assign(qty, clone(P.sku));
+      fl.redraw(); totDraw(); toast(t('Copied — check and Save'));
+    };
   };
 
-  /** product-wise stock movement for a month: received (godown) + came back − loaded */
-  function stockTable(master, purchases, m) {
-    const N = C.SLOT_COUNT, rec = new Array(N).fill(0), back = new Array(N).fill(0), dmg = new Array(N).fill(0), load = new Array(N).fill(0);
-    (purchases || []).forEach(b => { if (b.direct) return; (b.items || []).forEach(it => { if (it.slot >= 0 && it.slot < N) rec[it.slot] += C.num(it.ctn); }); });
-    (m.loading || []).forEach(r => (r.data.c || []).forEach((x, i) => { if (i < N) load[i] += C.num(x); }));
-    (m.godown || []).forEach(g => (g.rows || []).forEach(r => { const sl = master.slots[r.slot]; if (!sl) return; back[r.slot] += slotPcs(sl, r.rc, r.rp) / (sl.pcs || 1); dmg[r.slot] += C.num(r.dp); }));
-    const rows = master.slots.map((sl, i) => ({ sl, i })).filter(x => x.sl.label && (rec[x.i] || back[x.i] || load[x.i] || dmg[x.i]));
-    if (!rows.length) return `<p class="empty">${t('No stock movement this month yet.')}</p>`;
-    const f1 = v => fmt(v, Math.abs(v % 1) > 0.004 ? 2 : 0);
-    const T = { rec: 0, back: 0, load: 0, left: 0, dmg: 0 };
-    const body = rows.map(x => { const left = rec[x.i] + back[x.i] - load[x.i];
-      T.rec += rec[x.i]; T.back += back[x.i]; T.load += load[x.i]; T.left += left; T.dmg += dmg[x.i];
-      return `<tr><td class="l stick">${esc(x.sl.label)}</td><td class="n">${rec[x.i] ? f1(rec[x.i]) : ''}</td><td class="n">${back[x.i] ? f1(back[x.i]) : ''}</td><td class="n">${load[x.i] ? f1(load[x.i]) : ''}</td><td class="n ${left < -0.04 ? 'neg' : ''}"><b>${f1(left)}</b></td><td class="n">${dmg[x.i] ? fmt(dmg[x.i]) : ''}</td></tr>`; }).join('');
-    return `<div class="tw" style="max-height:none"><table class="g"><thead><tr><th class="stick" style="text-align:left">${t('Product')}</th><th class="n">${t('Came in')}<br><span class="tiny">ctn</span></th><th class="n">${t('Came back')}<br><span class="tiny">ctn</span></th><th class="n">${t('Went')}<br><span class="tiny">ctn</span></th><th class="n">${t('Left')}<br><span class="tiny">ctn</span></th><th class="n">${t('Damage')}<br><span class="tiny">pcs</span></th></tr></thead>
-      <tbody>${body}</tbody><tfoot><tr><td class="stick">${t('Total')}</td><td class="n">${f1(T.rec)}</td><td class="n">${f1(T.back)}</td><td class="n">${f1(T.load)}</td><td class="n">${f1(T.left)}</td><td class="n">${fmt(T.dmg)}</td></tr></tfoot></table></div>
-      <p class="tiny">${t('Left = received this month + came back − went out. Stock lying in the godown before the month started is not included. Damaged pieces are not counted in Left.')}</p>`;
-  }
-  GODOWN.stock = async function () {
+  /* ---- 3. evening: return, damage, money ---- */
+  BOSS.evening = GODOWN.evening = async function () {
     const v = $('#view'), tok = navTok;
-    const ym = S.opts.ym || S.date.slice(0, 7);
-    const mb = monthBar('gs', ym, n => go('stock', { ym: n }));
-    v.innerHTML = `<div class="view"><h2>${t('Stock')}</h2>${mb.html}<div id="gsb"><p class="tiny">${t('Loading…')}</p></div></div>`;
-    mb.bind();
-    const [list, m] = await Promise.all([A.read('purchases', { ym }, 'purch_' + ym), bossMonth(ym, true)]);
-    if (tok !== navTok) return;                 // user moved to another screen meanwhile
+    const date = S.opts.date || S.date; S.date = date;
+    const ym = date.slice(0, 7);
+    v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Evening')}</h2><span class="sp"></span><button class="btn sm" id="ep">‹</button><input type="date" id="ed" value="${date}" style="width:auto"><button class="btn sm" id="en">›</button></div><div id="eb"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    $('#ep').onclick = () => go('evening', { date: addDays(date, -1) }); $('#en').onclick = () => go('evening', { date: addDays(date, 1) });
+    $('#ed').onchange = e => e.target.value && go('evening', { date: e.target.value });
+    const [m, prods] = await Promise.all([bossMonth(ym, true), loadProducts()]);
+    if (tok !== navTok) return;
     const master = (m.master && m.master.master) || S.master || C.defaultMaster();
-    const bills = list.filter(b => !b.direct);
-    $('#gsb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Bills')}</span><b>${bills.length}</b></div><div class="stat"><span>${t('Cartons')}</span><b>${fmt(bills.reduce((a, b) => a + (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0), 0))}</b></div></div>${stockTable(master, list, m)}`;
+    const sms = S.salesmen || [];
+    if (!sms.length) { $('#eb').innerHTML = `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`; return; }
+    const sid = S.eveSid = [S.opts.sid, S.eveSid].find(id => id && sms.some(x => x.id === id)) || (sms.find(x => loadingFor(m, date, x.id)) || sms[0]).id;
+    const statusOf = id => ((m.daily || []).find(d => d.date === date && d.sid === id) || {}).status;
+    const locked = statusOf(sid) === 'approved' && !isBoss();
+    const L = loadingFor(m, date, sid), G = godownFor(m, date, sid);
+    const old = G && G.v !== 2;
+    const ret = {}; (G && G.v === 2 ? G.ret || [] : []).forEach(x => { ret[x.pid] = { c: x.rc || '', p: x.rp || '' }; });
+    const rates = LS.get('df_dmgrate', {});
+    const dmg = DMG_CATS.map(d => { const g = (G && G.v === 2 ? G.dmg || [] : []).find(x => x.cat === d.cat) || {}; return { cat: d.cat, label: d.label, name: g.name || (rates['n' + d.cat] || ''), rate: g.rate ?? (rates[d.cat] ?? ''), pcs: g.pcs || '' }; });
+    const M0 = (G && G.v === 2 && G.money) || {};
+    const mo = { cash: M0.cash ? String(M0.cash) : '', cheques: clone(M0.cheques || []), gpay: clone(M0.gpayList || M0.gpay || []), tempo: M0.tempo ? String(M0.tempo) : '', other: M0.other ? String(M0.other) : '', claims: M0.claims ? String(M0.claims) : '' };
+    if (!Array.isArray(mo.gpay)) mo.gpay = [];
+    let note = (G && G.note) || '';
+    const sent = L && L.sku ? L.sku : {};
+    const sub = id => { const g = godownFor(m, date, id), l = loadingFor(m, date, id); return { done: !!g, txt: g ? '✓ ' + t('Done') : l ? t('Loaded') : t('No loading') }; };
+    const D = (k, l) => `<label class="f">${l}<input data-m="${k}" inputmode="decimal" value="${esc(mo[k])}" ${locked ? 'disabled' : ''}></label>`;
+    $('#eb').innerHTML = `${smPicker(sms, sid, sub)}
+      ${locked ? `<div class="banner">${t('Approved — only the manager can change it')}</div>` : ''}
+      ${old ? `<div class="banner">${t('This day was entered in the old way. Saving here replaces it.')}</div>` : ''}
+      ${G && G.pending ? `<p class="tiny neg">${t('sync pending')}</p>` : ''}
+      <div class="card"><h3>1 · ${t('Return (good stock back)')}</h3><div id="erl"></div></div>
+      <div class="card"><h3>2 · ${t('Damage')}</h3>
+        <div class="dhead"><span>${t('Category')}</span><span>${t('Rate/pc')}</span><span>Pcs</span><span>₹</span></div>
+        <div id="edm">${dmg.map((d, i) => `<div class="drow" data-i="${i}">${d.label ? `<b>${esc(d.label)}</b>` : `<input data-d="name" value="${esc(d.name)}" placeholder="${t('Other {n}', { n: i - 3 })}" ${locked ? 'disabled' : ''}>`}
+          <input data-d="rate" inputmode="decimal" value="${esc(d.rate)}" ${locked ? 'disabled' : ''}><input data-d="pcs" inputmode="numeric" value="${esc(d.pcs)}" ${locked ? 'disabled' : ''}><span class="dv"></span></div>`).join('')}</div></div>
+      <div class="card"><h3>3 · ${t('Money brought back')}</h3>
+        <div class="fields">${D('cash', t('Cash ₹'))}</div>
+        <h4 class="sub">${t('Cheques')} <button class="btn sm" id="addcq" ${locked ? 'disabled' : ''}>+ ${t('Cheque')}</button></h4><div id="ecq"></div>
+        <h4 class="sub">GPay <button class="btn sm" id="addgp" ${locked ? 'disabled' : ''}>+ GPay</button></h4><div id="egp"></div>
+        <h4 class="sub">${t('Expense & claims')}</h4><div class="fields">${D('tempo', t('Tempo ₹'))}${D('other', t('Other expense ₹'))}${D('claims', t('Claims / discount ₹'))}</div>
+        <label class="f" style="margin-top:10px">${t('Note')}<input id="enote" value="${esc(note)}" ${locked ? 'disabled' : ''}></label></div>
+      <div class="card" id="esum"></div>
+      <div class="card totalbar"><div class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin:0"><button class="btn" id="esave" ${locked ? 'disabled' : ''}>${t('Save')}</button><button class="btn primary" id="enext" ${locked ? 'disabled' : ''}>${t('Save & next salesman')}</button></div></div>`;
+    $$('#smp button').forEach(b => b.onclick = () => go('evening', { date, sid: b.dataset.sid }));
+    const rateOfP = p => (p && p.slot >= 0 ? rateOf(master, p.slot) || 0 : 0);
+    const sum = () => {
+      let rv = 0, rp = 0, unm = 0;
+      Object.keys(ret).forEach(id => { const p = S.prodById[id]; if (!p) return; const n = pcsOf(p, ret[id]); rp += n; rv += n * rateOfP(p); if (!rateOfP(p)) unm++; });
+      let dv = 0, dp = 0; dmg.forEach((d, i) => { const val = C.num(d.rate) * C.num(d.pcs); dv += val; dp += C.num(d.pcs); const el = $(`#edm .drow[data-i="${i}"] .dv`); if (el) el.textContent = val ? fmt(val, 2) : ''; });
+      const cq = mo.cheques.reduce((a, l) => a + C.num(l.amt), 0), gp = mo.gpay.reduce((a, l) => a + C.num(l.amt), 0);
+      const gPrev = { v: 2, date, sid, rtn: r2(rv + dv), money: { cash: C.num(mo.cash), cheq: cq, gpay: gp, exp: C.num(mo.tempo) + C.num(mo.other), claims: C.num(mo.claims) } };
+      const st = buildState([m], { godown: { [date + '|' + sid]: gPrev } });
+      const R = C.computeSheet(st, ym, sid).rows.find(r => r.iso === date);
+      $('#esum').innerHTML = `<h3>${t('Summary')}</h3>
+        <div class="kv"><span>${t('Return')} (${fmt(rp)} pcs)</span><b>${money(r2(rv))}</b></div><div class="kv"><span>${t('Damage')} (${fmt(dp)} pcs)</span><b>${money(r2(dv))}</b></div>
+        <div class="kv"><span>RTN (${t('return + damage')})</span><b>${money(r2(rv + dv))}</b></div>
+        <div class="kv"><span>${t('Cash')} + ${t('Cheque')} + GPay</span><b>${money(r2(C.num(mo.cash) + cq + gp))}</b></div><div class="kv"><span>${t('Expense')} + ${t('Claims')}</span><b>${money(r2(C.num(mo.tempo) + C.num(mo.other) + C.num(mo.claims)))}</b></div>
+        ${R && R.hasAny ? `<div class="kv"><span>${t('Amount (loading − return − damage)')}</span><b>${money(R.amount)}</b></div><div class="kv tot"><span>${t('Short')}</span><b class="${R.short < -0.5 ? 'neg' : 'pos'}">${fmt(R.short)}</b></div><p class="tiny">${t('Credit given / old credit received are not in this — the manager adds them while approving.')}</p>` : ''}
+        ${unm ? `<p class="tiny neg">${t('{n} returned products have no register column — their value is 0 until the admin sets it.', { n: unm })}</p>` : ''}`;
+    };
+    const keep = id => !!(sent[id] || ret[id]);
+    flavourList($('#erl'), { products: prods, qty: ret, locked, onlyFilled: Object.keys(sent).length > 0 || Object.keys(ret).length > 0, keep, onlyLabel: t('Only loaded'), c1: t('Back ctn'), c2: t('Back pcs'), onChange: sum,
+      empty: t('No loading for this salesman on this day. Untick "Only loaded" to enter a return anyway.'),
+      info: p => sent[p.id] ? `${t('Went')}: ${ctnTxt(pcsOf(p, sent[p.id]), p.pkg)}` : `₹${fmt(p.mrp)} · ${p.pkg}/ctn` });
+    $$('#edm .drow').forEach(row => { const d = dmg[+row.dataset.i]; $$('input', row).forEach(inp => inp.oninput = () => { d[inp.dataset.d] = inp.value.trim(); if (inp.dataset.d !== 'name') markExpr(inp); sum(); }); });
+    $$('[data-m]').forEach(inp => inp.oninput = () => { mo[inp.dataset.m] = inp.value.trim(); markExpr(inp); sum(); });
+    const lines = (box, arr, kind) => {
+      $(box).innerHTML = arr.map((l, i) => `<div class="mline" data-i="${i}"><input data-k="amt" inputmode="decimal" placeholder="₹" value="${esc(l.amt || '')}" ${locked ? 'disabled' : ''}><input data-k="date" type="date" value="${esc(l.date || '')}" ${locked ? 'disabled' : ''} aria-label="${kind === 'cq' ? t('Cheque date') : t('Date')}">${kind === 'cq' ? `<input data-k="no" placeholder="${t('Cheque no')}" value="${esc(l.no || '')}" ${locked ? 'disabled' : ''}>` : ''}<button class="btn sm danger" data-x ${locked ? 'disabled' : ''} aria-label="${t('Remove')}">✕</button></div>`).join('') || `<p class="tiny" style="margin:0 0 6px">${t('None')}</p>`;
+      $$(box + ' .mline').forEach(row => { const l = arr[+row.dataset.i];
+        $$('input', row).forEach(inp => inp.oninput = () => { l[inp.dataset.k] = inp.value.trim(); if (inp.dataset.k === 'amt') markExpr(inp); sum(); });
+        $('[data-x]', row).onclick = () => { arr.splice(+row.dataset.i, 1); lines(box, arr, kind); sum(); }; });
+    };
+    lines('#ecq', mo.cheques, 'cq'); lines('#egp', mo.gpay, 'gp');
+    $('#addcq').onclick = () => { mo.cheques.push({ amt: '', date: '', no: '' }); lines('#ecq', mo.cheques, 'cq'); const r = $$('#ecq .mline').pop(); if (r) $('input', r).focus(); };
+    $('#addgp').onclick = () => { mo.gpay.push({ amt: '', date }); lines('#egp', mo.gpay, 'gp'); const r = $$('#egp .mline').pop(); if (r) $('input', r).focus(); };
+    $('#enote').oninput = e => note = e.target.value;
+    sum();
+    const save = next => {
+      if ($$('#eb input.bad').length) return toast(t('A number in a red box is wrong'));
+      if (mo.cheques.some(l => C.num(l.amt) && !l.date)) return toast(t('Enter the cheque date'));
+      const r = LS.get('df_dmgrate', {}); dmg.forEach(d => { if (d.rate !== '') r[d.cat] = d.rate; if (d.name) r['n' + d.cat] = d.name; }); LS.set('df_dmgrate', r);
+      const payload = { date, sid, note,
+        ret: Object.keys(ret).map(pid => ({ pid, rc: ret[pid].c || '', rp: ret[pid].p || '' })),
+        dmg: dmg.filter(d => C.num(d.pcs)).map(d => ({ cat: d.cat, name: d.label || d.name, rate: d.rate, pcs: d.pcs })),
+        money: { cash: mo.cash, cheques: mo.cheques.filter(l => C.num(l.amt)), gpay: mo.gpay.filter(l => C.num(l.amt)), tempo: mo.tempo, other: mo.other, claims: mo.claims } };
+      A.write('saveGodown', payload, `${t('Evening')} ${smName(sid)} ${date}`);
+      toast(t('Saved'));
+      const i = sms.findIndex(x => x.id === sid);
+      go('evening', { date, sid: next && i < sms.length - 1 ? sms[i + 1].id : sid });
+    };
+    $('#esave').onclick = () => save(false); $('#enext').onclick = () => save(true);
   };
+
+  /* ---- 4. godown stock (all time, as of today) ---- */
+  BOSS.stock = GODOWN.stock = async function () {
+    const v = $('#view'), tok = navTok;
+    v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Godown stock')}</h2><span class="sp"></span><span class="tiny">${t('as of today')}</span></div><div id="gsb"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    const [prods, stock] = await Promise.all([loadProducts(), loadStock()]);
+    if (tok !== navTok) return;
+    if (!prods.length) return noProducts($('#gsb'));
+    const by = {}; stock.forEach(x => { by[x.pid] = x; });
+    const rows = prods.filter(p => by[p.id]);
+    const totC = rows.reduce((a, p) => a + by[p.id].left / (p.pkg || 1), 0);
+    $('#gsb').innerHTML = `<div class="stats"><div class="stat hl"><span>${t('Cartons in godown')}</span><b>${fmt(totC, 1)}</b></div><div class="stat"><span>${t('Products')}</span><b>${rows.filter(p => by[p.id].left > 0).length}</b></div><div class="stat"><span>${t('Minus stock')}</span><b class="${rows.some(p => by[p.id].left < 0) ? 'neg' : ''}">${rows.filter(p => by[p.id].left < 0).length}</b></div></div>
+      <input id="gsq" placeholder="${t('Search product')}" style="margin-bottom:8px">
+      <div class="tw" style="max-height:none"><table class="g"><thead><tr><th class="stick" style="text-align:left">${t('Product')}</th><th class="n">${t('Came in')}</th><th class="n">${t('Went')}</th><th class="n">${t('Came back')}</th><th class="n">${t('Left')}</th></tr></thead><tbody id="gst"></tbody></table></div>
+      <p class="tiny">${t('Left = opening stock + received from company + came back − loaded. Damaged pieces are not counted. Minus means more went out than was entered as received — check the stock-in entries.')}</p>`;
+    const draw = () => { const q = $('#gsq').value.trim().toLowerCase();
+      $('#gst').innerHTML = rows.filter(p => !q || p.name.toLowerCase().includes(q)).map(p => { const x = by[p.id];
+        return `<tr><td class="l stick">${esc(p.name)}</td><td class="n">${ctnTxt(x.inP, p.pkg)}</td><td class="n">${ctnTxt(x.outP, p.pkg)}</td><td class="n">${x.backP ? ctnTxt(x.backP, p.pkg) : ''}</td><td class="n ${x.left < 0 ? 'neg' : ''}"><b>${ctnTxt(x.left, p.pkg)}</b></td></tr>`; }).join('') || `<tr><td colspan="5" class="empty">${t('No stock movement yet.')}</td></tr>`; };
+    $('#gsq').oninput = draw; draw();
+  };
+
+  /* ---- 5. reports for admin: damage, cheques, GPay, expense & claims ---- */
+  BOSS.reports = async function () {
+    const v = $('#view'), tok = navTok;
+    const ym = S.opts.ym || S.date.slice(0, 7), tab = S.opts.tab || 'damage';
+    const mb = monthBar('rp', ym, n => go('reports', { ym: n, tab }));
+    const TABS = [['damage', 'Damage'], ['cheque', 'Cheques'], ['gpay', 'GPay'], ['exp', 'Expense & claims']];
+    v.innerHTML = `<div class="view"><h2>${t('Reports')}</h2>${mb.html}<div class="smpick">${TABS.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${t(l)}</button>`).join('')}</div><div id="rpb"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    mb.bind(); $$('[data-t]').forEach(b => b.onclick = () => go('reports', { ym, tab: b.dataset.t }));
+    const m = await bossMonth(ym, true);
+    if (tok !== navTok) return;
+    const G = (m.godown || []).filter(g => g.v === 2).sort((a, b) => a.date.localeCompare(b.date) || smName(a.sid).localeCompare(smName(b.sid)));
+    const name = id => esc(smName(id)), d = iso => iso.slice(8) + '/' + iso.slice(5, 7);
+    const tbl = (head, rows, foot) => `<div class="tw" style="max-height:none"><table class="g"><thead><tr>${head.map((h, i) => `<th class="${i > 1 ? 'n' : ''}" style="${i < 2 ? 'text-align:left' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${head.length}" class="empty">${t('Nothing this month.')}</td></tr>`}</tbody>${foot ? `<tfoot><tr>${foot.map(f => `<td class="n">${f}</td>`).join('')}</tr></tfoot>` : ''}</table></div>`;
+    const bySm = f => { const o = {}; G.forEach(g => { o[g.sid] = (o[g.sid] || 0) + f(g); }); return o; };
+    let h = '';
+    if (tab === 'damage') {
+      const cv = (g, c) => (g.dmg || []).filter(x => x.cat === c);
+      const cell = (g, c) => cv(g, c).map(x => `${fmt(C.num(x.pcs))}${x.name && c.startsWith('x') ? ' ' + esc(x.name) : ''}`).join(', ');
+      const rows = G.filter(g => g.dmgValue).map(g => `<tr><td class="l">${d(g.date)}</td><td>${name(g.sid)}</td>${DMG_CATS.map(c => `<td class="n">${cell(g, c.cat)}</td>`).join('')}<td class="n"><b>${fmt(g.dmgValue, 2)}</b></td></tr>`);
+      const catTot = DMG_CATS.map(c => G.reduce((a, g) => a + cv(g, c.cat).reduce((s, x) => s + C.num(x.pcs), 0), 0));
+      const sm = bySm(g => g.dmgValue || 0);
+      h = `<h3>${t('Day-wise')}</h3>` + tbl([t('Date'), t('Salesman'), '₹5 pcs', '₹10 pcs', '₹20 pcs', '₹50 pcs', t('Other 1'), t('Other 2'), t('Damage ₹')], rows, [t('Total'), '', ...catTot.map(x => fmtZ(x)), fmt(G.reduce((a, g) => a + (g.dmgValue || 0), 0), 2)]) +
+        `<h3>${t('Salesman-wise')}</h3>` + tbl([t('Salesman'), '', t('Damage ₹')], Object.keys(sm).filter(k => sm[k]).map(k => `<tr><td class="l">${name(k)}</td><td></td><td class="n">${fmt(sm[k], 2)}</td></tr>`));
+    } else if (tab === 'cheque' || tab === 'gpay') {
+      const rows = [], key = tab === 'cheque' ? 'cheques' : 'gpayList'; let tot = 0;
+      G.forEach(g => ((g.money && g.money[key]) || []).forEach(l => { tot += C.num(l.amt); rows.push(`<tr><td class="l">${d(g.date)}</td><td>${name(g.sid)}</td><td class="n">${fmt(C.num(l.amt), 2)}</td><td class="n">${esc(l.date || '')}</td>${tab === 'cheque' ? `<td class="n">${esc(l.no || '')}</td>` : ''}</tr>`); }));
+      h = tbl([t('Date'), t('Salesman'), t('Amount'), tab === 'cheque' ? t('Cheque date') : t('GPay date'), ...(tab === 'cheque' ? [t('Cheque no')] : [])], rows, [t('Total'), '', fmt(tot, 2), '', ...(tab === 'cheque' ? [''] : [])]);
+    } else {
+      const sm = {}; G.forEach(g => { if (!g.money) return; const o = sm[g.sid] = sm[g.sid] || { tempo: 0, other: 0, claims: 0, cash: 0 }; o.tempo += g.money.tempo; o.other += g.money.other; o.claims += g.money.claims; o.cash += g.money.cash; });
+      const T2 = { tempo: 0, other: 0, claims: 0, cash: 0 }; Object.values(sm).forEach(o => Object.keys(T2).forEach(k => T2[k] += o[k]));
+      h = tbl([t('Salesman'), '', t('Cash'), t('Tempo'), t('Other expense'), t('Claims / discount')], Object.keys(sm).map(k => `<tr><td class="l">${name(k)}</td><td></td><td class="n">${fmtZ(sm[k].cash)}</td><td class="n">${fmtZ(sm[k].tempo)}</td><td class="n">${fmtZ(sm[k].other)}</td><td class="n">${fmtZ(sm[k].claims)}</td></tr>`), [t('Total'), '', fmt(T2.cash), fmt(T2.tempo), fmt(T2.other), fmt(T2.claims)]) +
+        `<h3>${t('Day-wise')}</h3>` + tbl([t('Date'), t('Salesman'), t('Tempo'), t('Other expense'), t('Claims / discount')], G.filter(g => g.money && (g.money.tempo || g.money.other || g.money.claims)).map(g => `<tr><td class="l">${d(g.date)}</td><td>${name(g.sid)}</td><td class="n">${fmtZ(g.money.tempo)}</td><td class="n">${fmtZ(g.money.other)}</td><td class="n">${fmtZ(g.money.claims)}</td></tr>`));
+    }
+    $('#rpb').innerHTML = h;
+  };
+
+  /* ---- settings: product (flavour) list ---- */
+  function suggestSlotFor(p, master) {
+    const c = master.slots.map((sl, i) => ({ sl, i, r: rateOf(master, i) || 0 }))
+      .filter(x => x.sl.label && +x.sl.pcs === +p.pkg && x.r >= p.mrp * 0.5 && x.r <= p.mrp * 0.95);
+    c.sort((a, b) => (a.sl.group === 'IND') - (b.sl.group === 'IND') || a.i - b.i);
+    return c.length ? c[0].i : -1;
+  }
+  async function productsCard(master) {
+    const box = $('#prodCard'); if (!box) return;
+    const list = clone(await loadProducts(true));
+    if (!$('#prodCard')) return;
+    let q = '', onlyUn = false;
+    const opts = slot => `<option value="-1">— ${t('not set')} —</option>` + master.slots.map((sl, i) => sl.label ? `<option value="${i}" ${i === slot ? 'selected' : ''}>${C.colL(C.SLOT_SM_START + i)} · ${esc(sl.label)} (${sl.pcs} · ₹${fmt(rateOf(master, i) || 0, 2)})</option>` : '').join('');
+    box.innerHTML = `<h3>${t('Products (flavours)')} <span class="pill" id="pcnt"></span><span class="sp"></span><button class="btn sm" id="pimp">${t('Import Excel')}</button><button class="btn sm" id="padd2">+ ${t('Product')}</button><button class="btn sm primary" id="psv">${t('Save products')}</button><input type="file" id="pxl" accept=".xlsx" hidden></h3>
+      <p class="tiny" style="margin-top:-4px">${t('The godown keeper receives, loads and takes back stock by these products. "Register column" decides which column of the CA register a product counts in, and at what rate.')}</p>
+      <div id="pwarn"></div>
+      <div class="bar" style="gap:8px"><input id="pq2" placeholder="${t('Search product')}" style="flex:1"><label class="tiny" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="pun" style="width:auto"> ${t('Only not set')}</label></div>
+      <div class="tw" style="max-height:60vh"><table class="g"><thead><tr><th style="text-align:left">${t('Category')}</th><th style="text-align:left">${t('Name')}</th><th>MRP</th><th>${t('Pcs/ctn')}</th><th>${t('Register column')}</th><th>${t('Active')}</th></tr></thead><tbody id="ptb"></tbody></table></div>`;
+    const draw = () => {
+      const un = list.filter(p => !(p.slot >= 0)).length;
+      $('#pcnt').textContent = list.length;
+      $('#pwarn').innerHTML = !list.length ? `<p class="banner">${t('No products yet. Tap "Import Excel" and pick the product list file (columns CATEGORY, PRODUCT, MRP, GM, PKG).')}</p>`
+        : un ? `<p class="banner red">${t('{n} products have no register column — their value will be 0.', { n: un })}</p>` : '';
+      $('#ptb').innerHTML = list.map((p, j) => ({ p, j })).filter(({ p }) => (!q || (p.name + ' ' + p.category).toLowerCase().includes(q)) && (!onlyUn || !(p.slot >= 0))).map(({ p, j }) =>
+        `<tr data-j="${j}" style="${p.slot >= 0 ? '' : 'background:#FDECEA'}"><td style="padding:2px"><input data-f="category" value="${esc(p.category || '')}" style="width:110px;padding:6px"></td><td style="padding:2px"><input data-f="name" value="${esc(p.name)}" style="min-width:230px;padding:6px"></td>
+         <td style="padding:2px"><input data-f="mrp" inputmode="decimal" value="${esc(p.mrp)}" style="width:60px;padding:6px"></td><td style="padding:2px"><input data-f="pkg" inputmode="numeric" value="${esc(p.pkg)}" style="width:64px;padding:6px"></td>
+         <td style="padding:2px"><select data-f="slot" style="padding:6px;min-width:200px">${opts(p.slot)}</select></td><td><input type="checkbox" data-f="active" style="width:auto" ${p.active !== false ? 'checked' : ''}></td></tr>`).join('');
+      $$('#ptb tr').forEach(tr => { const p = list[+tr.dataset.j];
+        $$('[data-f]', tr).forEach(inp => inp.addEventListener(inp.tagName === 'SELECT' || inp.type === 'checkbox' ? 'change' : 'input', () => {
+          const f = inp.dataset.f;
+          if (f === 'active') p.active = inp.checked; else if (f === 'slot') { p.slot = +inp.value; tr.style.background = p.slot >= 0 ? '' : '#FDECEA'; $('#pwarn').innerHTML = ''; }
+          else if (f === 'mrp' || f === 'pkg') p[f] = C.num(inp.value); else p[f] = inp.value.trim();
+        })); });
+    };
+    draw();
+    $('#pq2').oninput = e => { q = e.target.value.trim().toLowerCase(); draw(); };
+    $('#pun').onchange = e => { onlyUn = e.target.checked; draw(); };
+    $('#padd2').onclick = () => { list.unshift({ id: '', name: '', category: '', mrp: 5, gm: 0, pkg: 0, slot: -1, active: true }); q = ''; $('#pq2').value = ''; draw(); const f = $('#ptb input[data-f="name"]'); if (f) f.focus(); };
+    $('#pimp').onclick = () => $('#pxl').click();
+    $('#pxl').onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try {
+        await loadScript('lib/exceljs.min.js');
+        const wb = new window.ExcelJS.Workbook(); await wb.xlsx.load(await f.arrayBuffer());
+        const ws = wb.worksheets[0];
+        const val = c => { const v = c.value; return v && typeof v === 'object' ? (v.result ?? v.text ?? (v.richText ? v.richText.map(r => r.text).join('') : '')) : v; };
+        let hr = 0, col = {};
+        for (let r = 1; r <= Math.min(ws.rowCount, 15) && !hr; r++) ws.getRow(r).eachCell((c, ci) => { const h = String(val(c) || '').trim().toUpperCase(); if (h === 'PRODUCT' || h === 'PRODUCT NAME') hr = r; if (h) col[h] = ci; });
+        if (!hr) throw new Error(t('No PRODUCT column found in the first rows'));
+        col = {}; ws.getRow(hr).eachCell((c, ci) => { col[String(val(c) || '').trim().toUpperCase()] = ci; });
+        const get = (row, k) => (col[k] ? val(row.getCell(col[k])) : '');
+        const byName = new Map(list.map(p => [p.name.trim().toUpperCase(), p]));
+        let added = 0, updated = 0;
+        for (let r = hr + 1; r <= ws.rowCount; r++) {
+          const row = ws.getRow(r), name = String(get(row, 'PRODUCT') || get(row, 'PRODUCT NAME') || '').trim();
+          if (!name) continue;
+          const x = { category: String(get(row, 'CATEGORY') || '').trim(), mrp: C.num(get(row, 'MRP')), gm: C.num(get(row, 'GM')), pkg: C.num(get(row, 'PKG') || get(row, 'PCS')) };
+          const cur = byName.get(name.toUpperCase());
+          if (cur) { Object.assign(cur, x); if (!(cur.slot >= 0)) cur.slot = suggestSlotFor(cur, master); updated++; }
+          else { const p = Object.assign({ id: '', name, slot: -1, active: true }, x); p.slot = suggestSlotFor(p, master); list.push(p); byName.set(name.toUpperCase(), p); added++; }
+        }
+        draw();
+        toast(t('{a} new, {u} updated — check the register columns, then Save products', { a: added, u: updated }), 5000);
+      } catch (err) { console.error(err); toast(errMsg(err), 4000); }
+    };
+    $('#psv').onclick = async () => {
+      const bad = list.find(p => !p.name || !(p.pkg > 0));
+      if (bad) return toast(t('Every product needs a name and pcs per carton'));
+      const btn = $('#psv'); btn.disabled = true;
+      try {
+        await A.call('saveProducts', { products: list.map((p, i) => ({ id: p.id, name: p.name, category: p.category, mrp: p.mrp, gm: p.gm, pkg: p.pkg, slot: p.slot, active: p.active !== false, order: i + 1 })) });
+        toast(t('Products saved')); await productsCard(master);
+      } catch (err) { toast(errMsg(err), 4000); btn.disabled = false; }
+    };
+  }
+
+  /** extra Excel sheet: everything the godown entered, day by day */
+  function addGodownSheet(wb, m) {
+    const G = (m.godown || []).filter(g => g.v === 2).sort((a, b) => a.date.localeCompare(b.date) || smName(a.sid).localeCompare(smName(b.sid)));
+    const ws = wb.addWorksheet('GODOWN');
+    const head = ['DATE', 'SALESMAN', 'RETURN PCS', 'RETURN ₹', ...DMG_CATS.flatMap((c, i) => i < 4 ? [`DMG ${c.label} PCS`, `${c.label} RATE`] : [`DMG OTHER ${i - 3}`, 'PCS', 'RATE']), 'DAMAGE ₹', 'RTN ₹', 'CASH', 'CHEQUE ₹', 'CHEQUE DETAIL', 'GPAY ₹', 'GPAY DETAIL', 'TEMPO', 'OTHER EXP', 'CLAIMS', 'NOTE'];
+    ws.addRow(head).font = { bold: true };
+    G.forEach(g => {
+      const dm = c => (g.dmg || []).find(x => x.cat === c) || {};
+      const M = g.money || {};
+      ws.addRow([g.date, smName(g.sid), g.rtnPcs || 0, g.retValue || 0, ...DMG_CATS.flatMap((c, i) => { const x = dm(c.cat); return i < 4 ? [C.num(x.pcs) || null, C.num(x.rate) || null] : [x.name || '', C.num(x.pcs) || null, C.num(x.rate) || null]; }),
+        g.dmgValue || 0, g.rtn || 0, M.cash || 0, M.cheq || 0, (M.cheques || []).map(l => `${C.num(l.amt)} (${l.date || ''}${l.no ? ' #' + l.no : ''})`).join('; '),
+        M.gpay || 0, (M.gpayList || []).map(l => `${C.num(l.amt)} (${l.date || ''})`).join('; '), M.tempo || 0, M.other || 0, M.claims || 0, g.note || '']);
+    });
+    const n = G.length + 1, colOf = i => { let s = '', x = i; while (x > 0) { const r = (x - 1) % 26; s = String.fromCharCode(65 + r) + s; x = Math.floor((x - 1) / 26); } return s; };
+    const sumCols = ['RETURN PCS', 'RETURN ₹', 'DAMAGE ₹', 'RTN ₹', 'CASH', 'CHEQUE ₹', 'GPAY ₹', 'TEMPO', 'OTHER EXP', 'CLAIMS'];
+    const tot = head.map((h, i) => (i === 0 ? 'TOTAL' : sumCols.includes(h) && n > 1 ? { formula: `SUM(${colOf(i + 1)}2:${colOf(i + 1)}${n})` } : null));
+    ws.addRow(tot).font = { bold: true };
+    ws.columns.forEach((c, i) => { c.width = i === 1 ? 16 : head[i] && head[i].includes('DETAIL') ? 28 : 11; });
+    ws.views = [{ state: 'frozen', ySplit: 1, xSplit: 2 }];
+  }
 
   window.__dfdebug = { S, buildState, effective };
   start();
