@@ -5,7 +5,7 @@
   const t = I.t, tErr = I.tErr;
   const CFG = window.APP_CONFIG || {};
   const BRAND = CFG.BRAND || 'Al Falah Trade Links';
-  const NEED_API = '1.4.0';               // oldest Apps Script (Code.gs) version this app works with
+  const NEED_API = '1.4.1';               // oldest Apps Script (Code.gs) version this app works with
   const verLess = (a, b) => { const x = String(a || '0').split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
