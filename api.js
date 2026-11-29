@@ -21,6 +21,22 @@
     const r = (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2));
     return (prefix ? prefix + '-' : '') + r;
   }
+  /* "1,500" → "1500": the app reads commas as thousand separators, so the server gets the same number */
+  const strip = v => (typeof v === 'string' ? v.replace(/,/g, '') : v);
+  const stripVals = o => { if (o) Object.keys(o).forEach(k => { o[k] = strip(o[k]); }); };
+  const NUMERIC = {
+    saveDaily: p => stripVals(p.f),
+    saveLoading: p => { if (Array.isArray(p.c)) p.c = p.c.map(strip); stripVals(p.loose); },
+    saveGodown: p => (p.rows || []).forEach(r => ['rc', 'rp', 'dp'].forEach(k => { r[k] = strip(r[k]); })),
+    saveBalance: p => { p.opening = strip(p.opening); (p.adj || []).forEach(a => { a.amt = strip(a.amt); }); },
+    saveShop: p => { if (p.shop) p.shop.openingDue = strip(p.shop.openingDue); }
+  };
+  function clean(action, payload) {
+    const p = JSON.parse(JSON.stringify(payload || {}));
+    if (action === 'sync') (p.ops || []).forEach(o => { if (NUMERIC[o.action] && o.payload) NUMERIC[o.action](o.payload); });
+    else if (NUMERIC[action]) NUMERIC[action](p);
+    return p;
+  }
   async function raw(action, payload, timeoutMs) {
     const url = apiUrl();
     if (!url) throw Object.assign(new Error('API link is not set'), { code: 'NOURL' });
@@ -31,7 +47,7 @@
       res = await fetch(url, {
         method: 'POST', redirect: 'follow', signal: ctrl.signal,
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },               // simple request: no CORS pre-flight
-        body: JSON.stringify({ action, payload: payload || {}, token: LS.get('df_token', ''), device: navigator.userAgent.slice(0, 110) })
+        body: JSON.stringify({ action, payload: clean(action, payload), token: LS.get('df_token', ''), device: navigator.userAgent.slice(0, 110) })
       });
     } catch (e) { throw Object.assign(new Error('No network'), { code: 'NET' }); }
     finally { clearTimeout(t); }
