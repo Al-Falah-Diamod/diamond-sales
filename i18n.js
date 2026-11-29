@@ -452,6 +452,13 @@
     'Godown entry': 'Godown entry',
     'Purchase bills': 'Purchase bill',
 
+    '+ damage ₹{v} from godown': '+ damage ₹{v} godown se',
+    "Godown entered the evening: {pcs} pcs returned (RTN ₹{r} — stays with the salesman, comes back as next day's PRS), {dmg} pcs damaged (₹{d}, deducted in DIFFR).": 'Godown ne shaam ki entry daal di: {pcs} pcs return (RTN ₹{r} — maal salesman ke paas rehta hai, agle din PRS me judta hai), {dmg} pcs damage (₹{d}, DIFFR me kata).',
+    "RTN = return ₹ (the stock stays with the salesman and is added to tomorrow's amount as PRS). Damage ₹ is deducted through DIFFR.": 'RTN = return ₹ (maal salesman ke paas rehta hai, kal ke amount me PRS ban ke judega). Damage ₹ DIFFR me katta hai.',
+    "Left = opening stock + received from company − loaded. Returns stay in the salesman's van, so they are not godown stock. Minus means more went out than was entered as received — check the stock-in entries.": 'Bacha = opening stock + company se aaya − loading me gaya. Return salesman ki gaadi me rehta hai, isliye godown stock me nahi judta. Minus matlab jitna aaya likha usse zyada gaya — "Maal aaya" ki entry check karo.',
+    "Yesterday's return": 'Kal ka return',
+    'Only what the salesman has': 'Sirf salesman ke paas wala',
+    'Nothing loaded today and no return from yesterday. Untick the box to enter a return anyway.': 'Aaj loading nahi aur kal ka return bhi nahi. Phir bhi return daalna ho to tick hatao.',
     /* ---- settings ---- */
     'Each phone remembers its own language.': 'Har phone apni bhasha yaad rakhta hai.',
     'Excel for the CA': 'CA ke liye Excel',

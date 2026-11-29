@@ -100,10 +100,10 @@
         if (!k.startsWith(m.ym)) return;
         const [date, sid] = k.split('|');
         const e = effective(daily[k] && daily[k].f, der[k]);
-        const g = gd[k];
+        const g = gd[k], f0 = () => (daily[k] && daily[k].f) || {};
         if (g) {                     // godown keeper's entry is final
-          e.rtn = String(g.rtn || 0); e.rtnGodown = true;
-          if (g.v === 2) { delete e.dmg7; delete e.dmg416; }   // damage is inside RTN (₹), category detail is in the GODOWN sheet
+          e.rtn = String(g.rtn || 0);           // return stays with the salesman → becomes next day's PRS (register rule)
+          if (g.v === 2) { delete e.dmg7; delete e.dmg416; const dv = combine(g.dmgValue, f0(k).diffr); if (dv !== undefined) e.diffr = dv; else delete e.diffr; }   // damage ₹ is deducted via DIFFR; detail is in the GODOWN sheet
           else { if (g.dmg7) e.dmg7 = String(g.dmg7); else delete e.dmg7; if (g.dmg416) e.dmg416 = String(g.dmg416); else delete e.dmg416; }
           if (g.money) { e.cash = String(g.money.cash || 0); e.cheq = String(g.money.cheq || 0); e.gpay = String(g.money.gpay || 0); e.exp = String(g.money.exp || 0); e.claims = String(g.money.claims || 0); }
         }
@@ -415,8 +415,8 @@
         <div class="list">${pays.length ? pays.map(p => `<div class="row" data-pay="${esc(p.id)}"><div class="main"><b>${esc(p.shop)}</b><small>${esc(modeTxt(p.mode))}${p.status === 'cancelled' ? ` · <span class="neg">${t('Cancelled')}</span>` : ''}${p.pending ? ` · <span class="neg">${t('sync pending')}</span>` : ''}</small></div><div class="amt">${money(p.amount)}</div></div>`).join('') : `<p class="empty" style="padding:8px">${t('No old credit collected today.')}</p>`}</div>
       </div>
       <div class="card"><h3>${t("Day's account")}</h3>
-        ${G ? `<p class="banner" style="margin:0 0 10px">${t('Godown entered the return: {pcs} pcs back, {dmg} pcs damaged. RTN / DMG come from there.', { pcs: fmt(G.rtnPcs), dmg: fmt(G.dmgPcs) })}${G.money ? ' ' + t('Cash, cheque, GPay, expense and claims also come from the godown entry.') : ''}${boss ? ' ' + t('To change it, use the Godown entry tab.') : ''}</p>` : ''}
-        <div class="fields">${FIELD('prs', 'PRS', t("(yesterday's return)"))}${FIELD('rtn', 'RTN', t("(today's return)"))}${FIELD('e20', t('20/- packets'))}${FIELD('dmg7', t('DMG ₹7 pcs'))}${FIELD('dmg416', t('DMG ₹4.16 pcs'))}${FIELD('diffr', t('DIFFR ₹'))}${FIELD('exp', t('Expenses (EXP) ₹'))}${FIELD('claims', t('CLAIMS ₹'))}${boss ? FIELD('adj', t('ADJ (−) ₹')) : ''}</div>
+        ${G ? `<p class="banner" style="margin:0 0 10px">${G.v === 2 ? t('Godown entered the evening: {pcs} pcs returned (RTN ₹{r} — stays with the salesman, comes back as next day\'s PRS), {dmg} pcs damaged (₹{d}, deducted in DIFFR).', { pcs: fmt(G.rtnPcs), r: fmt(G.rtn, 2), dmg: fmt(G.dmgPcs), d: fmt(G.dmgValue || 0, 2) }) : t('Godown entered the return: {pcs} pcs back, {dmg} pcs damaged. RTN / DMG come from there.', { pcs: fmt(G.rtnPcs), dmg: fmt(G.dmgPcs) })}${G.money ? ' ' + t('Cash, cheque, GPay, expense and claims also come from the godown entry.') : ''}${boss ? ' ' + t('To change it, use the Godown entry tab.') : ''}</p>` : ''}
+        <div class="fields">${FIELD('prs', 'PRS', t("(yesterday's return)"))}${FIELD('rtn', 'RTN', t("(today's return)"))}${FIELD('e20', t('20/- packets'))}${FIELD('dmg7', t('DMG ₹7 pcs'))}${FIELD('dmg416', t('DMG ₹4.16 pcs'))}${FIELD('diffr', t('DIFFR ₹'), G && G.v === 2 && G.dmgValue ? t('+ damage ₹{v} from godown', { v: fmt(G.dmgValue, 2) }) : '')}${FIELD('exp', t('Expenses (EXP) ₹'))}${FIELD('claims', t('CLAIMS ₹'))}${boss ? FIELD('adj', t('ADJ (−) ₹')) : ''}</div>
         <details class="more" ${MONEY_KEYS.some(k => !C.blank(cur.f[k])) ? 'open' : ''}><summary>${t('Money without a bill (if any)')}</summary>
           <p class="tiny" style="margin:2px 0 8px">${t('Money from bills and credit collected is added automatically. Write here only what has no bill in the app.')}</p>
           <div class="fields">${FIELD('cash', t('Cash ₹'))}${FIELD('gpay', t('GPay ₹'))}${FIELD('cheq', t('Cheque ₹'))}${FIELD('fpay', t('FPay ₹'))}${FIELD('credit', t('Credit given ₹'))}${FIELD('recv', t('Old credit received ₹'))}</div></details>
@@ -1284,6 +1284,10 @@
     if (!Array.isArray(mo.gpay)) mo.gpay = [];
     let note = (G && G.note) || '';
     const sent = L && L.sku ? L.sku : {};
+    const prevD = addDays(date, -1);              // yesterday's return is still in the salesman's van today
+    let pm = m; if (prevD.slice(0, 7) !== ym) { try { pm = await bossMonth(prevD.slice(0, 7), false); } catch (e) { pm = { godown: [] }; } }
+    if (tok !== navTok) return;
+    const PG = godownFor(pm, prevD, sid), carried = {}; ((PG && PG.v === 2 && PG.ret) || []).forEach(x => { carried[x.pid] = { c: x.rc, p: x.rp }; });
     const sub = id => { const g = godownFor(m, date, id), l = loadingFor(m, date, id); return { done: !!g, txt: g ? '✓ ' + t('Done') : l ? t('Loaded') : t('No loading') }; };
     const D = (k, l) => `<label class="f">${l}<input data-m="${k}" inputmode="decimal" value="${esc(mo[k])}" ${locked ? 'disabled' : ''}></label>`;
     $('#eb').innerHTML = `${smPicker(sms, sid, sub)}
@@ -1310,20 +1314,20 @@
       Object.keys(ret).forEach(id => { const p = S.prodById[id]; if (!p) return; const n = pcsOf(p, ret[id]); rp += n; rv += n * rateOfP(p); if (!rateOfP(p)) unm++; });
       let dv = 0, dp = 0; dmg.forEach((d, i) => { const val = C.num(d.rate) * C.num(d.pcs); dv += val; dp += C.num(d.pcs); const el = $(`#edm .drow[data-i="${i}"] .dv`); if (el) el.textContent = val ? fmt(val, 2) : ''; });
       const cq = mo.cheques.reduce((a, l) => a + C.num(l.amt), 0), gp = mo.gpay.reduce((a, l) => a + C.num(l.amt), 0);
-      const gPrev = { v: 2, date, sid, rtn: r2(rv + dv), money: { cash: C.num(mo.cash), cheq: cq, gpay: gp, exp: C.num(mo.tempo) + C.num(mo.other), claims: C.num(mo.claims) } };
+      const gPrev = { v: 2, date, sid, rtn: r2(rv), dmgValue: r2(dv), money: { cash: C.num(mo.cash), cheq: cq, gpay: gp, exp: C.num(mo.tempo) + C.num(mo.other), claims: C.num(mo.claims) } };
       const st = buildState([m], { godown: { [date + '|' + sid]: gPrev } });
       const R = C.computeSheet(st, ym, sid).rows.find(r => r.iso === date);
       $('#esum').innerHTML = `<h3>${t('Summary')}</h3>
         <div class="kv"><span>${t('Return')} (${fmt(rp)} pcs)</span><b>${money(r2(rv))}</b></div><div class="kv"><span>${t('Damage')} (${fmt(dp)} pcs)</span><b>${money(r2(dv))}</b></div>
-        <div class="kv"><span>RTN (${t('return + damage')})</span><b>${money(r2(rv + dv))}</b></div>
+        <p class="tiny" style="margin:2px 0 6px">${t('RTN = return ₹ (the stock stays with the salesman and is added to tomorrow\'s amount as PRS). Damage ₹ is deducted through DIFFR.')}</p>
         <div class="kv"><span>${t('Cash')} + ${t('Cheque')} + GPay</span><b>${money(r2(C.num(mo.cash) + cq + gp))}</b></div><div class="kv"><span>${t('Expense')} + ${t('Claims')}</span><b>${money(r2(C.num(mo.tempo) + C.num(mo.other) + C.num(mo.claims)))}</b></div>
         ${R && R.hasAny ? `<div class="kv"><span>${t('Amount (loading − return − damage)')}</span><b>${money(R.amount)}</b></div><div class="kv tot"><span>${t('Short')}</span><b class="${R.short < -0.5 ? 'neg' : 'pos'}">${fmt(R.short)}</b></div><p class="tiny">${t('Credit given / old credit received are not in this — the manager adds them while approving.')}</p>` : ''}
         ${unm ? `<p class="tiny neg">${t('{n} returned products have no register column — their value is 0 until the admin sets it.', { n: unm })}</p>` : ''}`;
     };
-    const keep = id => !!(sent[id] || ret[id]);
-    flavourList($('#erl'), { products: prods, qty: ret, locked, onlyFilled: Object.keys(sent).length > 0 || Object.keys(ret).length > 0, keep, onlyLabel: t('Only loaded'), c1: t('Back ctn'), c2: t('Back pcs'), onChange: sum,
-      empty: t('No loading for this salesman on this day. Untick "Only loaded" to enter a return anyway.'),
-      info: p => sent[p.id] ? `${t('Went')}: ${ctnTxt(pcsOf(p, sent[p.id]), p.pkg)}` : `₹${fmt(p.mrp)} · ${p.pkg}/ctn` });
+    const keep = id => !!(sent[id] || ret[id] || carried[id]);
+    flavourList($('#erl'), { products: prods, qty: ret, locked, onlyFilled: Object.keys(sent).length > 0 || Object.keys(ret).length > 0 || Object.keys(carried).length > 0, keep, onlyLabel: t('Only what the salesman has'), c1: t('Back ctn'), c2: t('Back pcs'), onChange: sum,
+      empty: t('Nothing loaded today and no return from yesterday. Untick the box to enter a return anyway.'),
+      info: p => [sent[p.id] ? `${t('Went')}: ${ctnTxt(pcsOf(p, sent[p.id]), p.pkg)}` : '', carried[p.id] ? `${t("Yesterday's return")}: ${ctnTxt(pcsOf(p, carried[p.id]), p.pkg)}` : ''].filter(Boolean).join(' · ') || `₹${fmt(p.mrp)} · ${p.pkg}/ctn` });
     $$('#edm .drow').forEach(row => { const d = dmg[+row.dataset.i]; $$('input', row).forEach(inp => inp.oninput = () => { d[inp.dataset.d] = inp.value.trim(); if (inp.dataset.d !== 'name') markExpr(inp); sum(); }); });
     $$('[data-m]').forEach(inp => inp.oninput = () => { mo[inp.dataset.m] = inp.value.trim(); markExpr(inp); sum(); });
     const lines = (box, arr, kind) => {
@@ -1365,11 +1369,11 @@
     const totC = rows.reduce((a, p) => a + by[p.id].left / (p.pkg || 1), 0);
     $('#gsb').innerHTML = `<div class="stats"><div class="stat hl"><span>${t('Cartons in godown')}</span><b>${fmt(totC, 1)}</b></div><div class="stat"><span>${t('Products')}</span><b>${rows.filter(p => by[p.id].left > 0).length}</b></div><div class="stat"><span>${t('Minus stock')}</span><b class="${rows.some(p => by[p.id].left < 0) ? 'neg' : ''}">${rows.filter(p => by[p.id].left < 0).length}</b></div></div>
       <input id="gsq" placeholder="${t('Search product')}" style="margin-bottom:8px">
-      <div class="tw" style="max-height:none"><table class="g"><thead><tr><th class="stick" style="text-align:left">${t('Product')}</th><th class="n">${t('Came in')}</th><th class="n">${t('Went')}</th><th class="n">${t('Came back')}</th><th class="n">${t('Left')}</th></tr></thead><tbody id="gst"></tbody></table></div>
-      <p class="tiny">${t('Left = opening stock + received from company + came back − loaded. Damaged pieces are not counted. Minus means more went out than was entered as received — check the stock-in entries.')}</p>`;
+      <div class="tw" style="max-height:none"><table class="g"><thead><tr><th class="stick" style="text-align:left">${t('Product')}</th><th class="n">${t('Came in')}</th><th class="n">${t('Went')}</th><th class="n">${t('Left')}</th></tr></thead><tbody id="gst"></tbody></table></div>
+      <p class="tiny">${t('Left = opening stock + received from company − loaded. Returns stay in the salesman\'s van, so they are not godown stock. Minus means more went out than was entered as received — check the stock-in entries.')}</p>`;
     const draw = () => { const q = $('#gsq').value.trim().toLowerCase();
       $('#gst').innerHTML = rows.filter(p => !q || p.name.toLowerCase().includes(q)).map(p => { const x = by[p.id];
-        return `<tr><td class="l stick">${esc(p.name)}</td><td class="n">${ctnTxt(x.inP, p.pkg)}</td><td class="n">${ctnTxt(x.outP, p.pkg)}</td><td class="n">${x.backP ? ctnTxt(x.backP, p.pkg) : ''}</td><td class="n ${x.left < 0 ? 'neg' : ''}"><b>${ctnTxt(x.left, p.pkg)}</b></td></tr>`; }).join('') || `<tr><td colspan="5" class="empty">${t('No stock movement yet.')}</td></tr>`; };
+        return `<tr><td class="l stick">${esc(p.name)}</td><td class="n">${ctnTxt(x.inP, p.pkg)}</td><td class="n">${ctnTxt(x.outP, p.pkg)}</td><td class="n ${x.left < 0 ? 'neg' : ''}"><b>${ctnTxt(x.left, p.pkg)}</b></td></tr>`; }).join('') || `<tr><td colspan="4" class="empty">${t('No stock movement yet.')}</td></tr>`; };
     $('#gsq').oninput = draw; draw();
   };
 
