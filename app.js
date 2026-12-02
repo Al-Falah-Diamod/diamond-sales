@@ -5,7 +5,7 @@
   const t = I.t, tErr = I.tErr;
   const CFG = window.APP_CONFIG || {};
   const BRAND = CFG.BRAND || 'Al Falah Trade Links';
-  const NEED_API = '1.4.1';               // oldest Apps Script (Code.gs) version this app works with
+  const NEED_API = '1.4.4';               // oldest Apps Script (Code.gs) version this app works with
   const verLess = (a, b) => { const x = String(a || '0').split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1148,6 +1148,74 @@
     box.innerHTML = `<div class="banner">${isBoss() ? t('Add the flavour list first: Settings → Products → Import Excel.') : t('The admin has not added the product list yet.')}</div>`;
   }
 
+  const aliasKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 120);
+  const SYN = { bhujia: 'bhujiya', khatta: 'khata', mixture: 'mix', mogar: 'dal', ring: 'rings', wheel: 'wheels', pipes: 'pipe', simply: 'classic', noodle: 'noodles', tikha: 'teekha', bikaneri: 'bikanery' };
+  const DROP = new Set(['yd', 'ys', 'ydru', 'av', 'namkeen', 'potato', 'with', 'tool', 'pkt', 'pk', 'pack', 'pcs', 'gm', 'rs', 'crispies', 'tr', 'and', 'rainbow', 'bubble', 'water', 'toys', 'toy', 'sour', 'pl', 'rlw', 'cr']);
+  function nameInfo(s) {
+    const low = String(s || '').toLowerCase();
+    const mm = low.match(/\brs\.?\s*(\d+)|rs(\d+)|\br\s?(\d+)\b/);
+    const mrp = mm ? +(mm[1] || mm[2] || mm[3]) : 0;
+    const pk = low.match(/(\d+)\s*(?:pkt|pk|pcs|pack)/), g = low.match(/(\d+(?:\.\d+)?)\s*g(?:m|ms|ram)?(?![a-z])/);
+    const words = low.replace(/(\d+)/g, ' $1 ').split(/[^a-z0-9]+/).filter(w => w && !/^\d/.test(w)).map(w => SYN[w] || w).filter(w => w.length > 1 && !DROP.has(w));
+    return { mrp, pkg: pk ? +pk[1] : 0, gm: g ? +g[1] : 0, words: new Set(words) };
+  }
+  function matchProduct(desc, prods) {
+    const key = aliasKey(desc);
+    const al = prods.find(p => (p.aliases || []).includes(key));
+    if (al) return { pid: al.id, status: 'saved' };
+    const a = nameInfo(desc);
+    const sc = prods.filter(p => p.active !== false).map(p => {
+      const b = nameInfo(p.name); b.mrp = +p.mrp || b.mrp; b.pkg = +p.pkg || b.pkg; b.gm = +p.gm || b.gm;
+      if (a.mrp && b.mrp && a.mrp !== b.mrp) return { p, s: -1, w: 0 };
+      const inter = [...a.words].filter(w => b.words.has(w)).length;
+      const w = a.words.size + b.words.size ? 2 * inter / (a.words.size + b.words.size) : 0;   // name words in common
+      const pkgOff = a.pkg && b.pkg && a.pkg !== b.pkg;
+      let s = w + (a.pkg && b.pkg ? (pkgOff ? -0.25 : 0.25) : 0) + (a.gm && b.gm && Math.abs(a.gm - b.gm) <= 1 ? 0.2 : 0);
+      return { p, s, w, pkgOff };
+    }).sort((x, y) => y.s - x.s);
+    const best = sc[0], second = sc[1] || { s: -1 };
+    if (!best || best.s < 0.35) return { pid: '', status: 'none' };
+    // sure only when most name words agree, the carton size does not contradict and nothing else is close
+    return { pid: best.p.id, status: best.w >= 0.8 && !best.pkgOff && best.s - second.s >= 0.08 ? 'auto' : 'check', score: best.s };
+  }
+
+  /** company invoice PDF → fill the Stock-in form (godown keeper or admin) */
+  async function pdfToStockIn(file, prods, onFill) {
+    try { await loadScript('lib/pdf.min.js'); await loadScript('invoice.js'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js'; }
+    catch (err) { return toast(t('PDF reader did not load — check the internet')); }
+    let inv;
+    try {
+      const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+      const pages = []; for (let i = 1; i <= doc.numPages; i++) { const tc = await (await doc.getPage(i)).getTextContent(); pages.push(tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))); }
+      if (pages.reduce((a, pg) => a + pg.map(i => i.str).join('').replace(/\s/g, '').length, 0) < 40) return sheet(`<h3>${t('This PDF cannot be read')}</h3><p class="muted">${t('{file} has no text inside — it is a photo saved as PDF. Scanner apps make a picture, not a computer PDF, so the app cannot read the numbers.', { file: esc(file.name) })}</p><p>${t('Fill the cartons by hand below.')}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
+      inv = window.Invoice.parseInvoice(pages);
+    } catch (err) { return sheet(`<h3>${t('This PDF cannot be read')}</h3><p class="muted">${esc(file.name + ': ' + errMsg(err))}</p><p>${t('Fill the cartons by hand below.')}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`); }
+    const act = prods.filter(p => p.active !== false);
+    const lines = inv.items.map(it => Object.assign({ desc: it.desc, qty: C.num(it.ctn), unit: it.unit || '' }, matchProduct(it.desc, act)));
+    const seen = (A.cached('stockin_all') || []).find(x => x.billNo && inv.billNo && String(x.billNo).replace(/\s/g, '').toUpperCase() === String(inv.billNo).replace(/\s/g, '').toUpperCase());
+    const opts = sel => `<option value="">— ${t('skip this line')} —</option>` + act.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    const badge = st => ({ saved: `<span class="pos">✓ ${t('remembered')}</span>`, auto: `<span class="pos">✓ ${t('matched')}</span>`, check: `<span class="neg">⚠ ${t('check')}</span>`, none: `<span class="neg">✗ ${t('pick the product')}</span>` }[st] || '');
+    const totC = lines.reduce((a, l) => a + l.qty, 0);
+    sheet(`<h3>${esc(inv.supplier || t('Invoice'))} · ${esc(inv.billNo || '')}</h3>
+      <p class="tiny" style="margin-top:-6px">${esc(inv.date || '')} · ${t('{n} lines', { n: lines.length })} · ${fmt(totC)} ctn${inv.statedCtn ? ` (${t('bill says')} ${fmt(inv.statedCtn)})` : ''}</p>
+      ${seen ? `<p class="banner red">${t('This bill number is already entered on {date}. Saving again would count the stock twice.', { date: esc(seen.date) })}</p>` : ''}
+      <p class="tiny">${t('Lines marked ⚠ or ✗: pick the right product once — next time the app remembers it.')}</p>
+      <div class="list" style="max-height:52vh;overflow:auto">${lines.map((l, i) => `<div class="pmap" data-i="${i}"><div class="nm"><b>${esc(l.desc)}</b><small>${fmt(l.qty)} ${esc(l.unit || 'ctn')} · <span class="bd">${badge(l.status)}</span></small></div><select>${opts(l.pid)}</select></div>`).join('')}</div>
+      <div class="acts"><button class="btn" data-close>${t('Cancel')}</button><button class="btn primary" id="pfill">${t('Fill the form')}</button></div>`, (el, close) => {
+      $$('.pmap', el).forEach(row => { const l = lines[+row.dataset.i]; $('select', row).onchange = ev => { l.pid = ev.target.value; l.status = l.pid ? 'saved' : 'none'; l.touched = true; $('.bd', row).innerHTML = l.pid ? `<span class="pos">✓ ${t('chosen')}</span>` : badge('none'); }; });
+      $('#pfill', el).onclick = () => {
+        const use = lines.filter(l => l.pid && l.qty > 0);
+        const map = use.map(l => ({ key: aliasKey(l.desc), pid: l.pid }));
+        if (map.length) {
+          A.write('addAliases', { map }, t('Remember PDF products'));
+          map.forEach(mp => { const p = S.prodById[mp.pid]; if (p) { (S.products || []).forEach(o => { o.aliases = (o.aliases || []).filter(k => k !== mp.key); }); p.aliases = (p.aliases || []).concat(mp.key); } });
+        }
+        close();
+        onFill(inv, use, lines.length - use.length);
+      };
+    });
+  }
+
   /** flavour-wise list with two number boxes per product (cartons + pieces). */
   function flavourList(box, o) {
     const prods = o.products.filter(p => p.active !== false);
@@ -1216,13 +1284,24 @@
       <div class="card"><div class="grid3"><label class="f">${t('Date')}<input type="date" id="sdt" value="${esc(e.date)}" ${locked ? 'disabled' : ''}></label>
         ${opening ? '' : `<label class="f">${t('Company')}<input id="sco" list="colist" value="${esc(e.company)}" ${locked ? 'disabled' : ''} placeholder="Prataap Snacks"><datalist id="colist">${[...new Set(['Prataap Snacks', 'Quest Telecom', ...companies])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
         <label class="f">${t('Bill no')} <span class="tiny">(${t('optional')})</span><input id="sbn" value="${esc(e.billNo || '')}" ${locked ? 'disabled' : ''}></label>`}</div></div>
+      ${locked ? '' : `<div class="card"><div class="bar" style="gap:8px"><button class="btn yellow" id="spdf">📄 ${t('Fill from invoice PDF')}</button><input type="file" id="spf" accept="application/pdf,.pdf" hidden><span class="tiny">${t('Prataap / Quest (Tally) computer PDF')}</span></div></div>`}
       <div class="card" id="sfl"></div>
       <div class="card totalbar"><div class="kv tot" style="margin-top:0;border-top:0"><span>${t('Total')}</span><b id="stot"></b></div>
         <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap">${!isNew && !locked ? `<button class="btn danger" id="sdel">${t('Delete')}</button>` : ''}<button class="btn primary" id="ssave" ${locked ? 'disabled' : ''}>${t('Save')}</button></div></div></div>`;
     $('#sback').onclick = () => go('stockin', { ym });
     if (!prods.length) return noProducts($('#sfl'));
     const totDraw = () => { const c = skuCtn(e.sku, S.prodById); $('#stot').textContent = `${fmt(c, c % 1 ? 2 : 0)} ctn · ${t('{n} lines', { n: Object.keys(e.sku).length })}`; };
-    flavourList($('#sfl'), { products: prods, qty: e.sku, locked, onlyFilled: !isNew, onChange: totDraw });
+    const fl = flavourList($('#sfl'), { products: prods, qty: e.sku, locked, onlyFilled: !isNew, onChange: totDraw });
+    const pb = $('#spdf'); if (pb) {
+      pb.onclick = () => $('#spf').click();
+      $('#spf').onchange = ev => { const f = ev.target.files[0]; ev.target.value = ''; if (f) pdfToStockIn(f, prods, (inv, use, skipped) => {
+        use.forEach(l => { const cur = e.sku[l.pid] || { c: '', p: '' }; e.sku[l.pid] = { c: String(r2(C.num(cur.c) + l.qty)), p: cur.p || '' }; });
+        if (!opening) { if (inv.supplier) $('#sco').value = inv.supplier.replace(/\s+(PVT\.?\s*)?(LTD\.?|LIMITED)$/i, '').replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase()); if (inv.billNo) $('#sbn').value = inv.billNo; }
+        if (inv.date) $('#sdt').value = inv.date;
+        const only = $('#sfl .fonly'); if (only && !only.checked) only.click(); else fl.redraw();
+        totDraw(); toast(t('{n} lines filled from the PDF{s} — check and Save', { n: use.length, s: skipped ? ' · ' + t('{k} skipped', { k: skipped }) : '' }), 5000);
+      }); };
+    }
     totDraw();
     const ss = $('#ssave'); if (ss) ss.onclick = () => {
       if ($$('#sfl input.bad').length) return toast(t('A number in a red box is wrong'));
