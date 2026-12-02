@@ -1045,10 +1045,24 @@
       <div class="card"><h3>${t('Excel for the CA')}</h3><p class="muted" style="margin-top:-4px">${t('Same format as the old DIAMOND register: LOADING, one sheet per salesman, CREDITS, DAILY CASH, PURCHASE.')}</p>${mb.html}<button class="btn yellow" id="exp">${t('Export {month} Excel', { month: monthName(ym) })}</button></div>
       <div class="card" id="usersCard"></div>
       <div class="card" id="prodCard"><p class="tiny">${t('Loading…')}</p></div>
+      <div class="card" id="storeCard"><h3>${t('Storage (Google Sheet)')} <span class="sp"></span><button class="btn sm" id="stchk">${t('Check')}</button></h3><p class="tiny" style="margin:-4px 0 0">${t('A Google Sheet holds 1 crore cells. Check once a month.')}</p><div id="stbox"></div></div>
       <div class="card"><h3>${t('Products & rates')} · ${monthName(ym)} <span class="sp"></span><button class="btn sm primary" id="msave">${t('Save rates')}</button></h3><p class="tiny" style="margin-top:-4px">${t('These rates are for this month. A new month copies the previous month.')}</p><div id="mbox"><p class="tiny">${t('Loading…')}</p></div></div></div>`;
     mb.bind();
     $('#slang').onchange = e => { I.setLang(e.target.value); renderShell(); route(); };
     $('#exp').onclick = () => exportExcel(ym);
+    $('#stchk').onclick = async () => {
+      const box = $('#stbox'), btn = $('#stchk'); btn.disabled = true; box.innerHTML = `<p class="tiny">${t('Checking and tidying the sheet…')}</p>`;
+      try {
+        const u = await A.call('usage', {}, 90000);
+        if (!$('#stbox')) return;
+        const col = u.pct >= 70 ? 'var(--red)' : u.pct >= 50 ? '#C98A00' : 'var(--green2)';
+        box.innerHTML = `<div style="height:14px;border-radius:7px;background:var(--rule2);overflow:hidden;margin:10px 0 6px"><div style="height:100%;width:${Math.min(u.pct, 100)}%;background:${col}"></div></div>
+          <div class="kv"><span>${t('Used')}</span><b>${fmt(u.pct, 1)}% · ${fmt(u.cells)} / ${fmt(u.limit)}</b></div>
+          ${u.sheets.map(x => `<div class="kv"><span class="tiny">${esc(x.name)} · ${fmt(x.used)} ${t('rows')}</span><span class="tiny">${fmt(x.cells)}</span></div>`).join('')}
+          <p class="tiny">${u.pct >= 70 ? '<b class="neg">' + t('Time to archive: keep a copy of this year and start the next year fresh (balances, shop dues and godown stock are carried forward). Ask for the archive step.') + '</b>' : t('Plenty of space. Activity log older than {d} days is cleared automatically.', { d: u.logDays })}</p>`;
+      } catch (e) { box.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; }
+      finally { const b2 = $('#stchk'); if (b2) b2.disabled = false; }
+    };
     if (S.user.role === 'admin') usersCard(); else $('#usersCard').remove();
     const m = await bossMonth(ym, true);
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
