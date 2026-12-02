@@ -125,6 +125,14 @@
   }
   /** month + earlier months needed for automatic opening balance (max 12 back) */
   async function fetchChain(ym, sid) {
+    const key = ym + '|' + (sid || '');
+    try {                                      // one request for the month and the months its opening balance needs
+      const ms = await A.read('monthChain', { ym, sid: sid || '' }, 'chain_' + key);
+      ms.forEach(m => { const k = m.ym + '|' + (sid || ''); S.months[k] = m; if (m.master && m.master.master && m.ym === S.ym) S.master = m.master.master; });
+      return ms;
+    } catch (e) {
+      if (!/Unknown action/.test(e.message || '')) throw e;   // older Code.gs: fall back to month-by-month
+    }
     const out = [await fetchMonth(ym, sid, true)];
     let cur = ym;
     for (let i = 0; i < 12; i++) {
@@ -139,18 +147,42 @@
     return out;
   }
 
+
   /* ---------------- boot ---------------- */
   const app = $('#app');
+  function applyBoot(b) {
+    S.user = b.user; LS.set('df_user', b.user);
+    S.salesmen = b.salesmen; S.shops = b.shops; S.serverToday = b.today; S.apiVersion = b.version;
+    S.master = (b.master && b.master.master) || C.defaultMaster();
+  }
+  function warnOldApi() {
+    if (isBoss() && S.apiVersion && verLess(S.apiVersion, NEED_API) && !S.warnedApi) {
+      S.warnedApi = true;
+      sheet(`<h3>${t('Server code is old')}</h3><p class="muted">${t('Apps Script (Code.gs) is version {have}, this app needs {need}. Paste the new Code.gs → Deploy → Manage deployments → Edit → New version → Deploy. Until then some features (like the Godown role) will not work.', { have: esc(S.apiVersion), need: NEED_API })}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
+    }
+  }
   async function start() {
     document.documentElement.lang = 'en';
     if (!A.apiUrl()) return renderSetupUrl();
     if (!A.token() || !S.user) return renderLogin();
     renderShell();
+    const fresh = A.read('boot', { ym: S.ym }, 'boot');
+    const cached = A.cached('boot');
+    if (cached && cached.user && S.user && cached.user.id === S.user.id) {
+      // open instantly from the last boot; the server's answer (1–3 s) updates it in the background
+      applyBoot(cached); A.flush(); route();
+      fresh.then(b => {
+        const before = JSON.stringify([S.salesmen, S.user && S.user.role]);
+        applyBoot(b);
+        if (isBoss() && b.master && b.master.inherited && !b.fromCache) A.call('saveMaster', { ym: S.ym, master: S.master }).catch(() => { });
+        if (JSON.stringify([S.salesmen, S.user.role]) !== before) { renderShell(); route(true); }
+        warnOldApi();
+      }).catch(e => { if (e.code !== 'AUTH' && e.code !== 'NET') toast(errMsg(e)); });
+      return;
+    }
     try {
-      const b = await A.read('boot', { ym: S.ym }, 'boot');
-      S.user = b.user; LS.set('df_user', b.user);
-      S.salesmen = b.salesmen; S.shops = b.shops; S.serverToday = b.today; S.apiVersion = b.version;
-      S.master = (b.master && b.master.master) || C.defaultMaster();
+      const b = await fresh;
+      applyBoot(b);
       if (isBoss() && b.master && b.master.inherited && !b.fromCache) A.call('saveMaster', { ym: S.ym, master: S.master }).catch(() => { });
       if (b.fromCache) toast(t('Offline — showing saved data'));
     } catch (e) {
@@ -160,10 +192,7 @@
     }
     A.flush();
     route();
-    if (isBoss() && S.apiVersion && verLess(S.apiVersion, NEED_API) && !S.warnedApi) {
-      S.warnedApi = true;
-      sheet(`<h3>${t('Server code is old')}</h3><p class="muted">${t('Apps Script (Code.gs) is version {have}, this app needs {need}. Paste the new Code.gs → Deploy → Manage deployments → Edit → New version → Deploy. Until then some features (like the Godown role) will not work.', { have: esc(S.apiVersion), need: NEED_API })}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
-    }
+    warnOldApi();
   }
   window.addEventListener('df-auth', () => { S.user = null; renderLogin(); toast(t('Please log in again')); });
   window.addEventListener('df-synced', e => {
@@ -749,6 +778,7 @@
     $('#dp').onclick = () => go('dash', { date: addDays(date, -1) }); $('#dn').onclick = () => go('dash', { date: addDays(date, 1) });
     $('#dd').onchange = e => e.target.value && go('dash', { date: e.target.value });
     $('#rf').onclick = () => { S.months = {}; go('dash', { date }); };
+    const shopsP = A.read('shops', {}, 'shops').catch(() => S.shops);   // in parallel with the month
     const chain = await fetchChain(ym, '');
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const m = chain[0]; S.salesmen = m.salesmen || S.salesmen;
@@ -756,7 +786,7 @@
     const sheets = S.salesmen.map(s => ({ s, sh: C.computeSheet(st, ym, s.id) }));
     const der = {}; (m.derived || []).forEach(d => der[d.date + '|' + d.sid] = d);
     const dly = {}; (m.daily || []).forEach(d => dly[d.date + '|' + d.sid] = d);
-    let shops = S.shops; try { shops = await A.read('shops', {}, 'shops'); S.shops = shops; } catch (e) { }
+    const shops = (await shopsP) || []; S.shops = shops;
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const T = { amt: 0, coll: 0, short: 0, ctn: 0, billed: 0 };
     const rows = sheets.map(({ s, sh }) => {
@@ -1096,7 +1126,7 @@
   const clone = o => JSON.parse(JSON.stringify(o || {}));
 
   async function loadProducts(force) {
-    if (S.products && !force) return S.products;
+    if (S.products && S.products.length && !force) return S.products;   // an empty list is asked again (admin may have just added it)
     try { S.products = await A.read('products', {}, 'products'); } catch (e) { S.products = A.cached('products') || []; }
     S.prodById = {}; S.products.forEach(p => { S.prodById[p.id] = p; });
     return S.products;
