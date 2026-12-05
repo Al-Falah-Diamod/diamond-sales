@@ -484,6 +484,13 @@
     'rows': 'line',
     'Time to archive: keep a copy of this year and start the next year fresh (balances, shop dues and godown stock are carried forward). Ask for the archive step.': 'Archive ka time: is saal ki copy rakh ke agla saal nayi sheet se shuru karo (balance, dukaan ka baaki aur godown stock aage le jaaye jaate hain). Archive wala step bana ke lo.',
     'Plenty of space. Activity log older than {d} days is cleared automatically.': 'Kaafi jagah hai. {d} din se purana activity log apne aap saaf hota hai.',
+    'Product-wise': 'Product-wise',
+    'Only total ₹': 'Sirf total ₹',
+    'Total return ₹ (all products together)': 'Total return ₹ (saare product milake)',
+    'Quick way: write only the rupee total of the return. Product-wise detail is then not kept for this day.': 'Jaldi wala tareeka: return ka sirf total ₹ likho. Is din ka product-wise detail nahi rahega.',
+    'total': 'total',
+    'The server code is old — ask the admin to deploy Code.gs 1.4.6 before using "Only total ₹".': 'Server ka code purana hai — "Sirf total ₹" use karne se pehle admin Code.gs 1.4.6 deploy kare.',
+    "Godown entered the evening: return ₹{r} as one total (stays with the salesman, comes back as next day's PRS), {dmg} pcs damaged (₹{d}, deducted in DIFFR).": 'Godown ne shaam ki entry daal di: return ₹{r} ek total me (maal salesman ke paas rehta hai, agle din PRS me judta hai), {dmg} pcs damage (₹{d}, DIFFR me kata).',
     /* ---- settings ---- */
     'Each phone remembers its own language.': 'Har phone apni bhasha yaad rakhta hai.',
     'Excel for the CA': 'CA ke liye Excel',
