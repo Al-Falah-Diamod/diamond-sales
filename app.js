@@ -831,7 +831,7 @@
     const dly = {}; (m.daily || []).forEach(d => { if (d.sid === sid) dly[d.date] = d; });
     const B = (m.balances || []).find(b => b.sid === sid) || { opening: '', adj: [] };
     const cols = [['Ctn', R => fmtZ(R.ctn, R.ctn % 1 ? 1 : 0)], [t('Amount'), R => R.hasAny ? fmt(R.amount) : ''], [t('Bills'), R => fmtZ((der[R.iso] || {}).billTotal || 0)], ['PRS', R => fmtZ(R.v.prs)], ['RTN', R => fmtZ(R.v.rtn)], [t('Credit'), R => fmtZ(R.v.credit)], [t('Received'), R => fmtZ(R.v.recv)], ['Exp', R => fmtZ(R.v.exp)], [t('Cheque'), R => fmtZ(R.v.cheq)], ['GPay', R => fmtZ(R.v.gpay)], [t('Cash'), R => fmtZ(R.v.cash)]];
-    $('#sb').innerHTML = `<div class="bar" style="justify-content:flex-end;margin:-4px 0 10px"><button class="btn yellow" id="stmt">🧾 ${t('Monthly statement (PDF)')}</button></div><div class="stats"><div class="stat"><span>${t('Sale')}</span><b>${money(sh.tot.amount)}</b></div><div class="stat"><span>${t('Short')}</span><b class="${sh.tot.short < -0.5 ? 'neg' : ''}">${fmt(sh.tot.short)}</b></div><div class="stat"><span>${t('Opening')}</span><b>${fmt(sh.opening)}</b></div><div class="stat hl"><span>${t('Final balance')}</span><b class="${sh.final < 0 ? 'neg' : 'pos'}">${fmt(sh.final)}</b></div></div>
+    $('#sb').innerHTML = `<div class="bar" style="justify-content:flex-end;margin:-4px 0 10px"><button class="btn" id="tinv">🧾 ${t('Tax invoice (PDF)')}</button><button class="btn yellow" id="stmt">🧾 ${t('Monthly statement (PDF)')}</button></div><div class="stats"><div class="stat"><span>${t('Sale')}</span><b>${money(sh.tot.amount)}</b></div><div class="stat"><span>${t('Short')}</span><b class="${sh.tot.short < -0.5 ? 'neg' : ''}">${fmt(sh.tot.short)}</b></div><div class="stat"><span>${t('Opening')}</span><b>${fmt(sh.opening)}</b></div><div class="stat hl"><span>${t('Final balance')}</span><b class="${sh.final < 0 ? 'neg' : 'pos'}">${fmt(sh.final)}</b></div></div>
       <div class="tw"><table class="g"><thead><tr><th class="stick">${t('Date')}</th>${cols.map(c => `<th class="n">${c[0]}</th>`).join('')}<th class="n">${t('Short')}</th><th>${t('Status')}</th></tr></thead><tbody>
       ${sh.rows.map(R => `<tr class="click" data-d="${R.iso}"><td class="l stick">${+R.iso.slice(8)} <span class="tiny">${DOWN(dow(R.iso))}</span></td>${cols.map(c => `<td class="n">${c[1](R)}</td>`).join('')}<td class="n ${R.short < -0.5 ? 'neg' : ''}">${R.hasAny ? fmt(R.short) : ''}</td><td>${dly[R.iso] ? `<span class="pill ${dly[R.iso].status}">${statusTxt(dly[R.iso].status)}</span>` : ''}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td class="stick">${t('Total')}</td><td class="n">${fmt(sh.tot.ctn, sh.tot.ctn % 1 ? 1 : 0)}</td><td class="n">${fmt(sh.tot.amount)}</td><td class="n">${fmt(Object.values(der).reduce((a, d) => a + d.billTotal, 0))}</td><td class="n">${fmt(sh.tot.v.prs)}</td><td class="n">${fmt(sh.tot.v.rtn)}</td><td class="n">${fmt(sh.tot.v.credit)}</td><td class="n">${fmt(sh.tot.v.recv)}</td><td class="n">${fmt(sh.tot.v.exp)}</td><td class="n">${fmt(sh.tot.v.cheq)}</td><td class="n">${fmt(sh.tot.v.gpay)}</td><td class="n">${fmt(sh.tot.v.cash)}</td><td class="n">${fmt(sh.tot.short)}</td><td></td></tr></tfoot></table></div>
@@ -841,6 +841,7 @@
         <div class="kv"><span>${t('Adjustments')}</span><b>${fmt(sh.adjTotal)}</b></div><div class="kv tot"><span>${t('Final balance')}</span><b class="${sh.final < 0 ? 'neg' : 'pos'}">${fmt(sh.final)}</b></div></div>
       <div class="card"><h3>${t('Adjustments')} <span class="sp"></span><button class="btn sm" id="aadd">+ ${t('Add')}</button></h3><p class="tiny" style="margin-top:-4px">${t('Cheque bounce, rate difference… for minus write −5188')}</p><div id="alist"></div><button class="btn primary" id="bsave" style="margin-top:10px">${t('Save balance')}</button></div></div>`;
     $('#stmt').onclick = () => statement(sh, S.salesmen.find(x => x.id === sid) || { name: '' }, ym);
+    $('#tinv').onclick = () => taxInvoice(sh, S.salesmen.find(x => x.id === sid) || { name: '' }, ym).catch(e => toast(errMsg(e)));
     $$('#sb tr[data-d]').forEach(tr => tr.onclick = () => dayEditor(tr.dataset.d, sid, () => { S.months = {}; route(); }));
     const adj = (B.adj || []).map(a => Object.assign({}, a));
     const drawAdj = () => {
@@ -901,6 +902,131 @@
     fit(); window.addEventListener('resize', fit);
     window.onbeforeprint = () => { $('.stmt', ov).style.zoom = ''; }; window.onafterprint = fit;
     $('#pwx').onclick = () => { window.removeEventListener('resize', fit); window.onbeforeprint = window.onafterprint = null; close(); }; $('#pwp').onclick = () => window.print();
+  }
+
+  /* ---- GST tax invoice from a salesman's month (party = CASH, salesman name not printed) ---- */
+  const HSN_BY_CAT = { chips: '200520', chulbule: '210690', extruded: '210690', rings: '210690', pellets: '210690', namkeen: '210690',
+    'pop corn': '190410', 'sweet snacks': '190590', biscuit: '190590', cake: '190590', rusk: '190590', confectionery: '170490', diaper: '961900', diper: '961900' };
+  function invDefaults(master, products) {         // per register column: invoice name, MRP, HSN, GST %
+    const out = {};
+    master.slots.forEach((sl, i) => {
+      if (!sl.label) return;
+      const ps = (products || []).filter(p => p.slot === i);
+      const top = (arr) => { const c = {}; arr.forEach(x => { if (x !== '' && x != null) c[x] = (c[x] || 0) + 1; }); return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || ''; };
+      const cat = top(ps.map(p => String(p.category || '').trim()));
+      const lab = sl.label.toUpperCase();
+      const kind = cat || (/DIPER|DIAPER/.test(lab) ? 'Diaper' : /RUSK/.test(lab) ? 'Rusk' : '');
+      out[i] = { n: (kind ? kind.toUpperCase() + ' - ' : '') + sl.label, m: top(ps.map(p => p.mrp)), h: HSN_BY_CAT[kind.toLowerCase()] || '', g: 5 };
+    });
+    return out;
+  }
+  function invSetup(master, products) {
+    const d = invDefaults(master, products), saved = (master.inv && master.inv.slots) || (S.master && S.master.inv && S.master.inv.slots) || {};
+    Object.keys(d).forEach(i => { if (saved[i]) d[i] = Object.assign({}, d[i], saved[i]); });
+    return d;
+  }
+  function rupeesInWords(n) {
+    const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    const two = x => x < 20 ? a[x] : b[Math.floor(x / 10)] + (x % 10 ? ' ' + a[x % 10] : '');
+    const three = x => (x >= 100 ? a[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' : '') : '') + (x % 100 ? two(x % 100) : '');
+    n = Math.round(Math.abs(n)); if (!n) return 'Rupees Zero Only';
+    const cr = Math.floor(n / 1e7), lk = Math.floor(n / 1e5) % 100, th = Math.floor(n / 1e3) % 100, rest = n % 1000;
+    const parts = [];
+    if (cr) parts.push((cr >= 100 ? three(cr) : two(cr)) + ' Crore'); if (lk) parts.push(two(lk) + ' Lakh'); if (th) parts.push(two(th) + ' Thousand'); if (rest) parts.push(three(rest));
+    return 'Rupees ' + parts.join(' ') + ' Only';
+  }
+  async function taxInvoice(sh, sm, ym) {
+    const CO = (window.APP_CONFIG || {}).COMPANY || {};
+    const master = sh.master, products = await loadProducts();
+    const setup = invSetup(master, products);
+    // pieces loaded per register column; loose pieces of a rate group go to that group's biggest column
+    const pcs = master.slots.map((sl, i) => (sh.tot.cart[i] || 0) * (sl.pcs || 0));
+    C.GROUPS.forEach(g => {
+      const lz = sh.tot.loose[g.id] || 0; if (!lz) return;
+      let best = -1; master.slots.forEach((sl, i) => { if (sl.group === g.id && sl.label && (best < 0 || pcs[i] > pcs[best])) best = i; });
+      if (best >= 0) pcs[best] += lz;
+    });
+    const base = master.slots.map((sl, i) => ({ i, sl, pcs: pcs[i], rate: rateOf(master, i) || 0 })).filter(x => x.pcs > 0 && x.sl.pcs > 0);
+    const gross = base.reduce((a, x) => a + x.pcs * x.rate, 0);      // value of stock loaded (incl. GST)
+    const sale = sh.tot.amount;                                       // salesman's sale for the month (after PRS / return / damage)
+    const lastDay = C.monthDates(ym).slice(-1)[0];
+    const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    const st = { no: ym.slice(2, 4) + ym.slice(5, 7) + '/' + String(sm.order || 0).padStart(2, '0'), date: lastDay < todayIso ? lastDay : todayIso, basis: 'sale' };
+    const dd = iso => { const [y, m, d] = iso.split('-'); return d + '-' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m - 1] + '-' + y; };
+    const r2 = v => Math.round(v * 100) / 100;
+    const build = () => {
+      const k = st.basis === 'sale' && gross > 0 && sale > 0 && sale < gross ? sale / gross : 1;
+      const lines = base.map(x => {
+        const set = setup[x.i] || {}, g = C.num(set.g) / 100, boxes = x.pcs * k / x.sl.pcs;
+        const incl = x.pcs * x.rate * k, taxable = r2(incl / (1 + g)), half = r2(taxable * g / 2);
+        return { name: set.n || x.sl.label, mrp: set.m, hsn: set.h || '', boxes, rate: x.sl.pcs * x.rate / (1 + g), taxable, g: g * 100, cgst: half, sgst: half, amount: r2(taxable + 2 * half) };
+      });
+      const T = lines.reduce((a, l) => { a.boxes += l.boxes; a.taxable += l.taxable; a.cgst += l.cgst; a.sgst += l.sgst; a.amount += l.amount; return a; }, { boxes: 0, taxable: 0, cgst: 0, sgst: 0, amount: 0 });
+      const grand = Math.round(T.amount), roff = r2(grand - T.amount);
+      const byRate = {}; lines.forEach(l => { const b = byRate[l.g] = byRate[l.g] || { taxable: 0, cgst: 0, sgst: 0 }; b.taxable += l.taxable; b.cgst += l.cgst; b.sgst += l.sgst; });
+      const n2 = v => fmt(v, 2), q2 = v => fmt(v, v % 1 ? 2 : 0);
+      const bank = CO.bank || {};
+      const html = `<div class="tinv">
+        <table class="ti-top"><tr><td class="ti-co"><div class="ti-name">${esc(CO.name || '')}</div><div>ADDRESS: ${esc(CO.address || '')}</div>${CO.phone ? `<div>Ph: ${esc(CO.phone)}</div>` : ''}</td><td class="ti-gst">GSTIN:<br><b>${esc(CO.gstin || '')}</b>${CO.pan ? `<br><span>PAN: ${esc(CO.pan)}</span>` : ''}</td></tr>
+          <tr><td colspan="2" class="ti-title">TAX INVOICE</td></tr></table>
+        <table class="ti-box"><tr><td>Invoice No.: <b>${esc(st.no)}</b></td><td>Invoice Date: <b>${dd(st.date)}</b></td></tr>
+          <tr><th>Billing Address</th><th>Shipping Address</th></tr>
+          <tr><td>Party Name: <b>CASH</b><br>Address:<br>Place of Supply: ${esc(CO.state || 'Maharashtra (27)')}<br>GSTIN: —</td><td>Party Name: <b>CASH</b><br>Address:<br>Place of Supply: ${esc(CO.state || 'Maharashtra (27)')}<br>GSTIN: —</td></tr></table>
+        <table class="ti-t"><thead><tr><th>Sr.</th><th>Description</th><th>MRP</th><th>HSN No.</th><th>Qty (box)</th><th>Rate</th><th>Discount</th><th>Taxable amount</th><th>GST rate</th><th>CGST</th><th>SGST</th><th>Amount</th></tr></thead><tbody>
+        ${lines.map((l, j) => `<tr><td>${j + 1}</td><td class="l">${esc(l.name)}</td><td>${l.mrp ? esc(l.mrp) + '/-' : ''}</td><td>${esc(l.hsn)}</td><td>${q2(l.boxes)}</td><td>${n2(l.rate)}</td><td></td><td>${n2(l.taxable)}</td><td>${fmt(l.g, l.g % 1 ? 1 : 0)}%</td><td>${n2(l.cgst)}</td><td>${n2(l.sgst)}</td><td>${n2(l.amount)}</td></tr>`).join('') || '<tr><td colspan="12">No sale this month</td></tr>'}
+        </tbody><tfoot><tr><td></td><td class="l">TOTAL BOX</td><td></td><td></td><td>${q2(T.boxes)}</td><td></td><td>0.00</td><td>${n2(T.taxable)}</td><td></td><td>${n2(T.cgst)}</td><td>${n2(T.sgst)}</td><td>${n2(T.amount)}</td></tr></tfoot></table>
+        <div class="ti-bottom"><table class="ti-tax"><tr><th>Tax details</th><th>Taxable</th><th>CGST</th><th>SGST</th><th>Total GST</th></tr>
+          ${Object.keys(byRate).map(g => { const b = byRate[g]; return `<tr><td>GST ${g}% (CGST ${+g / 2}% + SGST ${+g / 2}%)</td><td>${n2(b.taxable)}</td><td>${n2(b.cgst)}</td><td>${n2(b.sgst)}</td><td>${n2(b.cgst + b.sgst)}</td></tr>`; }).join('')}</table>
+          <table class="ti-sum"><tr><td>Sub total (taxable)</td><td>${n2(T.taxable)}</td></tr><tr><td>CGST</td><td>${n2(T.cgst)}</td></tr><tr><td>SGST</td><td>${n2(T.sgst)}</td></tr><tr><td>Discount</td><td>0.00</td></tr><tr><td>Round off</td><td>${n2(roff)}</td></tr><tr class="fin"><td>GRAND TOTAL</td><td>₹ ${fmt(grand, 2)}</td></tr></table></div>
+        <div class="ti-words">Total amount in words: <b>${rupeesInWords(grand)}</b></div>
+        ${bank.name ? `<div class="ti-bank">Bank Name: ${esc(bank.name)} &nbsp; · &nbsp; A/c No: ${esc(bank.account || '')} &nbsp; · &nbsp; IFSC: ${esc(bank.ifsc || '')}</div>` : ''}
+        <div class="ti-cert">Certified that the particulars given above are true and correct and the amount indicated represents the price actually charged.</div>
+        <table class="ti-foot"><tr><td><b>Terms &amp; Conditions:</b><ol>${(CO.terms || []).map(x => `<li>${esc(x)}</li>`).join('')}</ol></td><td class="ti-sig">For ${esc(CO.name || '')}<br><br><br>Authorised signatory<div class="ti-eo">Checked by: ____________ &nbsp; E. &amp; O.E.</div></td></tr></table>
+      </div>`;
+      return { html, grand, k };
+    };
+    const ov = document.createElement('div'); ov.id = 'printwrap';
+    ov.innerHTML = `<div class="pw-bar"><button class="btn" id="pwx">✕ ${t('Close')}</button><span class="sp"></span><button class="btn yellow" id="pwp">${t('Print / Save PDF')}</button></div>
+      <div class="pw-ctl card"><div class="tiny">${t('Not printed')}: ${esc(sm.name)} · ${monthName(ym)}</div>
+        <div class="grid3"><label class="f">${t('Invoice no.')}<input id="tino" value="${esc(st.no)}"></label><label class="f">${t('Invoice date')}<input id="tidt" type="date" value="${st.date}"></label>
+        <label class="f">${t('Quantity basis')}<select id="tibs"><option value="sale">${t('Month sale (after return / damage)')}</option><option value="load">${t('Stock loaded (before return)')}</option></select></label></div>
+        <div id="tinote" class="tiny"></div></div>
+      <div class="pw-page" id="tipage"></div><p class="tiny pw-tip">${t('In the print screen choose "Save as PDF", then share the PDF on WhatsApp.')}</p>`;
+    document.body.appendChild(ov); document.body.classList.add('printing');
+    const old = document.title;
+    const fit = () => { const pg = $('#tipage', ov), el = $('.tinv', ov); if (!el) return; el.style.zoom = ''; const w = pg.clientWidth - 28; el.style.zoom = el.scrollWidth > w ? String(w / el.scrollWidth) : ''; };
+    const draw = () => {
+      const r = build(); $('#tipage', ov).innerHTML = r.html; document.title = 'Tax Invoice ' + st.no.replace(/[\/\\]/g, '-');
+      const unset = base.filter(x => !(setup[x.i] && setup[x.i].h)).length;
+      $('#tinote', ov).innerHTML = `${t('Month sale')} ₹${fmt(sale, 2)} · ${t('Stock loaded')} ₹${fmt(gross, 2)} · ${t('Invoice total')} <b>₹${fmt(r.grand, 2)}</b>`
+        + (st.basis === 'sale' && sale >= gross && gross > 0 ? `<br><b class="neg">${t('Sale is not less than the stock loaded (opening PRS), so the invoice uses the stock loaded.')}</b>` : '')
+        + (st.basis === 'sale' && r.k < 1 ? `<br>${t('Quantities are reduced in the same ratio so the invoice total equals the month sale.')}` : '')
+        + (unset ? `<br><b class="neg">${t('{n} lines have no HSN code — set them in Settings → Tax invoice setup.', { n: unset })}</b>` : '');
+      fit();
+    };
+    $('#tino', ov).oninput = e => { st.no = e.target.value.trim(); draw(); };
+    $('#tidt', ov).onchange = e => { if (e.target.value) { st.date = e.target.value; draw(); } };
+    $('#tibs', ov).onchange = e => { st.basis = e.target.value; draw(); };
+    draw(); window.addEventListener('resize', fit);
+    window.onbeforeprint = () => { const el = $('.tinv', ov); if (el) el.style.zoom = ''; }; window.onafterprint = fit;
+    $('#pwx', ov).onclick = () => { window.removeEventListener('resize', fit); window.onbeforeprint = window.onafterprint = null; ov.remove(); document.body.classList.remove('printing'); document.title = old; };
+    $('#pwp', ov).onclick = () => window.print();
+  }
+  async function invSetupCard(master, ym) {
+    const box = $('#invCard'); if (!box) return;
+    const products = await loadProducts(); if (!$('#invCard')) return;
+    const set = invSetup(master, products);
+    box.innerHTML = `<h3>${t('Tax invoice setup')} <span class="sp"></span><button class="btn sm primary" id="isave">${t('Save')}</button></h3>
+      <p class="tiny" style="margin-top:-4px">${t('Name, MRP, HSN and GST % printed on the salesman tax invoice, one line per register column. Rates come from "Products & rates".')}</p>
+      <div class="tw" style="max-height:60vh"><table class="g"><thead><tr><th>Col</th><th style="text-align:left">${t('Label')}</th><th style="text-align:left">${t('Invoice name')}</th><th>MRP</th><th>HSN</th><th>GST %</th></tr></thead><tbody>
+      ${Object.keys(set).map(i => `<tr data-i="${i}"><td class="tiny">${C.colL(C.SLOT_SM_START + +i)}</td><td class="tiny">${esc(master.slots[i].label)}</td><td style="padding:2px"><input data-f="n" value="${esc(set[i].n)}" style="min-width:150px;padding:6px"></td><td style="padding:2px"><input data-f="m" inputmode="decimal" value="${esc(set[i].m)}" style="width:56px;padding:6px"></td><td style="padding:2px"><input data-f="h" inputmode="numeric" value="${esc(set[i].h)}" style="width:86px;padding:6px"></td><td style="padding:2px"><input data-f="g" inputmode="decimal" value="${esc(set[i].g)}" style="width:52px;padding:6px"></td></tr>`).join('')}</tbody></table></div>`;
+    $$('#invCard tr[data-i]').forEach(tr => $$('[data-f]', tr).forEach(inp => inp.oninput = () => { set[tr.dataset.i][inp.dataset.f] = inp.value.trim(); }));
+    $('#isave').onclick = async () => {
+      if (Object.values(set).some(x => x.g !== '' && !(C.num(x.g) >= 0 && C.num(x.g) <= 40))) return toast(t('GST % looks wrong'));
+      master.inv = { slots: set };
+      try { await A.call('saveMaster', { ym, master }); if (ym === S.ym) S.master = master; S.months = {}; toast(t('Saved')); } catch (e) { toast(errMsg(e)); }
+    };
   }
 
   /* ---- bills browser ---- */
@@ -1096,6 +1222,7 @@
       <div class="card" id="usersCard"></div>
       <div class="card" id="prodCard"><p class="tiny">${t('Loading…')}</p></div>
       <div class="card" id="storeCard"><h3>${t('Storage (Google Sheet)')} <span class="sp"></span><button class="btn sm" id="stchk">${t('Check')}</button></h3><p class="tiny" style="margin:-4px 0 0">${t('A Google Sheet holds 1 crore cells. Check once a month.')}</p><div id="stbox"></div></div>
+      <div class="card" id="invCard"><p class="tiny">${t('Loading…')}</p></div>
       <div class="card"><h3>${t('Products & rates')} · ${monthName(ym)} <span class="sp"></span><button class="btn sm primary" id="msave">${t('Save rates')}</button></h3><p class="tiny" style="margin-top:-4px">${t('These rates are for this month. A new month copies the previous month.')}</p><div id="mbox"><p class="tiny">${t('Loading…')}</p></div></div></div>`;
     mb.bind();
     $('#slang').onchange = e => { I.setLang(e.target.value); renderShell(); route(); };
@@ -1118,6 +1245,7 @@
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = JSON.parse(JSON.stringify((m.master && m.master.master) || S.master || C.defaultMaster()));
     productsCard(master).catch(e => { const b = $('#prodCard'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
+    invSetupCard(master, ym).catch(e => { const b = $('#invCard'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
     const gopt = g => [['IND', t('Own rate')], ...C.GROUPS.map(x => [x.id, t('{name} group', { name: x.name })])].map(([id, n]) => `<option value="${id}" ${id === g ? 'selected' : ''}>${n}</option>`).join('');
     $('#mbox').innerHTML = `<div class="grid3" style="margin-bottom:10px">${C.GROUPS.map(g => `<label class="f">${t('{name} group ₹/pc', { name: g.name })}<input data-gr="${g.id}" inputmode="decimal" value="${master.groupRates[g.id]}"></label>`).join('')}<label class="f">${t('20/- deduction ₹')}<input id="r20" inputmode="decimal" value="${master.rate20}"></label></div>
       <div class="tw" style="max-height:60vh"><table class="g"><thead><tr><th>Col</th><th style="text-align:left">${t('Label')}</th><th>${t('Pcs/ctn')}</th><th>${t('Group')}</th><th>${t('Rate ₹/pc')}</th><th class="n">₹/ctn</th></tr></thead><tbody>
