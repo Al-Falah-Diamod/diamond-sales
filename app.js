@@ -831,15 +831,16 @@
     const dly = {}; (m.daily || []).forEach(d => { if (d.sid === sid) dly[d.date] = d; });
     const B = (m.balances || []).find(b => b.sid === sid) || { opening: '', adj: [] };
     const cols = [['Ctn', R => fmtZ(R.ctn, R.ctn % 1 ? 1 : 0)], [t('Amount'), R => R.hasAny ? fmt(R.amount) : ''], [t('Bills'), R => fmtZ((der[R.iso] || {}).billTotal || 0)], ['PRS', R => fmtZ(R.v.prs)], ['RTN', R => fmtZ(R.v.rtn)], [t('Credit'), R => fmtZ(R.v.credit)], [t('Received'), R => fmtZ(R.v.recv)], ['Exp', R => fmtZ(R.v.exp)], [t('Cheque'), R => fmtZ(R.v.cheq)], ['GPay', R => fmtZ(R.v.gpay)], [t('Cash'), R => fmtZ(R.v.cash)]];
-    $('#sb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Sale')}</span><b>${money(sh.tot.amount)}</b></div><div class="stat"><span>${t('Short')}</span><b class="${sh.tot.short < -0.5 ? 'neg' : ''}">${fmt(sh.tot.short)}</b></div><div class="stat"><span>${t('Opening')}</span><b>${fmt(sh.opening)}</b></div><div class="stat hl"><span>${t('Final balance')}</span><b class="${sh.final < 0 ? 'neg' : 'pos'}">${fmt(sh.final)}</b></div></div>
+    $('#sb').innerHTML = `<div class="bar" style="justify-content:flex-end;margin:-4px 0 10px"><button class="btn yellow" id="stmt">🧾 ${t('Monthly statement (PDF)')}</button></div><div class="stats"><div class="stat"><span>${t('Sale')}</span><b>${money(sh.tot.amount)}</b></div><div class="stat"><span>${t('Short')}</span><b class="${sh.tot.short < -0.5 ? 'neg' : ''}">${fmt(sh.tot.short)}</b></div><div class="stat"><span>${t('Opening')}</span><b>${fmt(sh.opening)}</b></div><div class="stat hl"><span>${t('Final balance')}</span><b class="${sh.final < 0 ? 'neg' : 'pos'}">${fmt(sh.final)}</b></div></div>
       <div class="tw"><table class="g"><thead><tr><th class="stick">${t('Date')}</th>${cols.map(c => `<th class="n">${c[0]}</th>`).join('')}<th class="n">${t('Short')}</th><th>${t('Status')}</th></tr></thead><tbody>
       ${sh.rows.map(R => `<tr class="click" data-d="${R.iso}"><td class="l stick">${+R.iso.slice(8)} <span class="tiny">${DOWN(dow(R.iso))}</span></td>${cols.map(c => `<td class="n">${c[1](R)}</td>`).join('')}<td class="n ${R.short < -0.5 ? 'neg' : ''}">${R.hasAny ? fmt(R.short) : ''}</td><td>${dly[R.iso] ? `<span class="pill ${dly[R.iso].status}">${statusTxt(dly[R.iso].status)}</span>` : ''}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td class="stick">${t('Total')}</td><td class="n">${fmt(sh.tot.ctn)}</td><td class="n">${fmt(sh.tot.amount)}</td><td class="n">${fmt(Object.values(der).reduce((a, d) => a + d.billTotal, 0))}</td><td class="n">${fmt(sh.tot.v.prs)}</td><td class="n">${fmt(sh.tot.v.rtn)}</td><td class="n">${fmt(sh.tot.v.credit)}</td><td class="n">${fmt(sh.tot.v.recv)}</td><td class="n">${fmt(sh.tot.v.exp)}</td><td class="n">${fmt(sh.tot.v.cheq)}</td><td class="n">${fmt(sh.tot.v.gpay)}</td><td class="n">${fmt(sh.tot.v.cash)}</td><td class="n">${fmt(sh.tot.short)}</td><td></td></tr></tfoot></table></div>
+      <tfoot><tr><td class="stick">${t('Total')}</td><td class="n">${fmt(sh.tot.ctn, sh.tot.ctn % 1 ? 1 : 0)}</td><td class="n">${fmt(sh.tot.amount)}</td><td class="n">${fmt(Object.values(der).reduce((a, d) => a + d.billTotal, 0))}</td><td class="n">${fmt(sh.tot.v.prs)}</td><td class="n">${fmt(sh.tot.v.rtn)}</td><td class="n">${fmt(sh.tot.v.credit)}</td><td class="n">${fmt(sh.tot.v.recv)}</td><td class="n">${fmt(sh.tot.v.exp)}</td><td class="n">${fmt(sh.tot.v.cheq)}</td><td class="n">${fmt(sh.tot.v.gpay)}</td><td class="n">${fmt(sh.tot.v.cash)}</td><td class="n">${fmt(sh.tot.short)}</td><td></td></tr></tfoot></table></div>
       <div class="grid2" style="margin-top:12px"><div class="card"><h3>${t('Balance')}</h3>
         <div class="kv"><span>${t('Received − credit given')}</span><b>${fmt(sh.bu34)}</b></div><div class="kv"><span>${t('Total short')}</span><b>${fmt(sh.tot.short)}</b></div>
         <label class="f" style="margin:8px 0">${t('Opening balance')} <span class="tiny">${sh.openingSource === 'auto' ? t('blank = from last month ({v})', { v: fmt(sh.opening) }) : ''}</span><input id="bop" inputmode="decimal" value="${esc(B.opening || '')}" placeholder="${sh.openingSource === 'auto' ? fmt(sh.opening) : '0'}"></label>
         <div class="kv"><span>${t('Adjustments')}</span><b>${fmt(sh.adjTotal)}</b></div><div class="kv tot"><span>${t('Final balance')}</span><b class="${sh.final < 0 ? 'neg' : 'pos'}">${fmt(sh.final)}</b></div></div>
       <div class="card"><h3>${t('Adjustments')} <span class="sp"></span><button class="btn sm" id="aadd">+ ${t('Add')}</button></h3><p class="tiny" style="margin-top:-4px">${t('Cheque bounce, rate difference… for minus write −5188')}</p><div id="alist"></div><button class="btn primary" id="bsave" style="margin-top:10px">${t('Save balance')}</button></div></div>`;
+    $('#stmt').onclick = () => statement(sh, S.salesmen.find(x => x.id === sid) || { name: '' }, ym);
     $$('#sb tr[data-d]').forEach(tr => tr.onclick = () => dayEditor(tr.dataset.d, sid, () => { S.months = {}; route(); }));
     const adj = (B.adj || []).map(a => Object.assign({}, a));
     const drawAdj = () => {
@@ -852,6 +853,55 @@
       try { await A.call('saveBalance', { ym, sid, opening: $('#bop').value.trim(), adj: adj.filter(a => a.amt || a.note) }); toast(t('Balance saved')); S.months = {}; route(); } catch (e) { toast(errMsg(e)); }
     };
   };
+
+  /* ---- salesman monthly statement: print / save as PDF / share ---- */
+  function statement(sh, sm, ym) {
+    const CO = (window.APP_CONFIG || {}).COMPANY || { name: (window.APP_CONFIG || {}).BRAND || '' };
+    const r20 = (sh.master && sh.master.rate20) || 0;
+    const n2 = v => Math.abs(v) < 0.005 ? '' : fmt(v, 2);
+    const rows = sh.rows.filter(R => R.hasAny);
+    const loadV = R => R.amount - R.v.prs + R.v.rtn + R.v.diffr + R.v.e20 * r20;   // value of stock loaded that day
+    const hasAdj = rows.some(R => Math.abs(R.v.adj) > 0.005);
+    const cols = [
+      ['Ctn', R => fmtZ(R.ctn, R.ctn % 1 ? 1 : 0), T => fmt(T.ctn, T.ctn % 1 ? 1 : 0)],
+      ['Loading ₹', loadV], ['+ PRS', R => R.v.prs], ['− RTN', R => R.v.rtn], ['− Damage', R => R.v.diffr + R.v.e20 * r20],
+      ['= Amount', R => R.amount], ['Cash', R => R.v.cash], ['Cheque', R => R.v.cheq], ['GPay', R => R.v.gpay + R.v.fpay],
+      ['Exp + Claims', R => R.v.exp + R.v.claims], ['Udhaar diya', R => R.v.credit], ['Udhaar mila', R => R.v.recv]
+    ].concat(hasAdj ? [['Adj', R => R.v.adj]] : []).concat([['Short', R => R.short]]);
+    const sum = f => rows.reduce((a, R) => a + f(R), 0);
+    const cell = (c, R) => c[0] === 'Ctn' ? c[1](R) : n2(c[1](R));
+    const dd = iso => iso.slice(8) + '-' + iso.slice(5, 7) + '-' + iso.slice(0, 4);
+    const today = new Date(); const td = String(today.getDate()).padStart(2, '0') + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + today.getFullYear();
+    const no = 'ST/' + ym.replace('-', '') + '/' + String(sm.order || 0).padStart(2, '0');
+    const fb = sh.final;
+    const html = `<div class="stmt">
+      <div class="st-head"><div><h1>${esc(CO.name)}</h1><p>${esc(CO.address || '')}</p>${CO.godown ? `<p><b>Godown:</b> ${esc(CO.godown)}</p>` : ''}<p>${CO.gstin ? `<b>GSTIN:</b> ${esc(CO.gstin)} &nbsp; ` : ''}${CO.pan ? `<b>PAN:</b> ${esc(CO.pan)} &nbsp; ` : ''}${CO.state ? `<b>State:</b> ${esc(CO.state)} &nbsp; ` : ''}${CO.phone ? `<b>Ph:</b> ${esc(CO.phone)}` : ''}</p>${CO.deals ? `<p>${esc(CO.deals)}</p>` : ''}</div></div>
+      <h2>SALESMAN STATEMENT OF ACCOUNT</h2>
+      <div class="st-meta"><div><b>Salesman:</b> ${esc(sm.name)}${sm.order ? ` (No. ${sm.order})` : ''}<br><b>Period:</b> ${dd(ym + '-01')} to ${dd(C.monthDates(ym).slice(-1)[0])}</div><div style="text-align:right"><b>Statement No:</b> ${no}<br><b>Date:</b> ${td}</div></div>
+      <table class="st-t"><thead><tr><th>Date</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map(R => `<tr><td>${dd(R.iso)}</td>${cols.map(c => `<td>${cell(c, R)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}">No entries this month</td></tr>`}
+      </tbody><tfoot><tr><td>Total</td>${cols.map(c => `<td>${c[0] === 'Ctn' ? c[2](sh.tot) : fmt(sum(c[1]), 2)}</td>`).join('')}</tr></tfoot></table>
+      <div class="st-bottom"><div class="st-note"><b>How it is worked out</b><br>Amount = Loading ₹ + PRS (yesterday's return) − RTN (today's return, stays with salesman) − Damage.<br>Short = Cash + Cheque + GPay + Exp/Claims + Udhaar diya − Udhaar mila − Amount.<br>Minus (−) = amount due from the salesman.${rows.length ? '' : ''}</div>
+      <table class="st-sum">
+        <tr><td>Opening balance (from last month)</td><td>${fmt(sh.opening, 2)}</td></tr>
+        <tr><td>Total short this month</td><td>${fmt(sh.tot.short, 2)}</td></tr>
+        <tr><td>Udhaar mila − Udhaar diya</td><td>${fmt(sh.bu34, 2)}</td></tr>
+        ${sh.adjList.map(a => `<tr><td>Adjustment${a.note ? ': ' + esc(a.note) : ''}</td><td>${fmt(C.num(a.amt), 2)}</td></tr>`).join('')}
+        <tr class="fin"><td>Closing balance ${fb < -0.005 ? '(due from salesman)' : fb > 0.005 ? '(excess / payable to salesman)' : ''}</td><td>₹ ${fmt(fb, 2)}</td></tr>
+      </table></div>
+      <div class="st-sign"><div>Salesman signature</div><div>For ${esc(CO.name)}<br><br>Authorised signatory</div></div>
+      <p class="st-foot">This is a statement of account between the distributor and its salesman, not a GST tax invoice. Computer generated from the Diamond Sales app.</p>
+    </div>`;
+    const ov = document.createElement('div'); ov.id = 'printwrap';
+    ov.innerHTML = `<div class="pw-bar"><button class="btn" id="pwx">✕ ${t('Close')}</button><span class="sp"></span><button class="btn yellow" id="pwp">${t('Print / Save PDF')}</button></div><div class="pw-page">${html}</div><p class="tiny pw-tip">${t('In the print screen choose "Save as PDF", then share the PDF on WhatsApp.')}</p>`;
+    document.body.appendChild(ov); document.body.classList.add('printing');
+    const old = document.title; document.title = `Statement ${sm.name} ${monthName(ym)}`;
+    const close = () => { ov.remove(); document.body.classList.remove('printing'); document.title = old; };
+    const fit = () => { const pg = $('.pw-page', ov), st = $('.stmt', ov); st.style.zoom = ''; const w = pg.clientWidth - 28; st.style.zoom = st.scrollWidth > w ? String(w / st.scrollWidth) : ''; };
+    fit(); window.addEventListener('resize', fit);
+    window.onbeforeprint = () => { $('.stmt', ov).style.zoom = ''; }; window.onafterprint = fit;
+    $('#pwx').onclick = () => { window.removeEventListener('resize', fit); window.onbeforeprint = window.onafterprint = null; close(); }; $('#pwp').onclick = () => window.print();
+  }
 
   /* ---- bills browser ---- */
   BOSS.bills = async function () {

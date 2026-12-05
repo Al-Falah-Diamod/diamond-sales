@@ -491,6 +491,9 @@
     'total': 'total',
     'The server code is old — ask the admin to deploy Code.gs 1.4.6 before using "Only total ₹".': 'Server ka code purana hai — "Sirf total ₹" use karne se pehle admin Code.gs 1.4.6 deploy kare.',
     "Godown entered the evening: return ₹{r} as one total (stays with the salesman, comes back as next day's PRS), {dmg} pcs damaged (₹{d}, deducted in DIFFR).": 'Godown ne shaam ki entry daal di: return ₹{r} ek total me (maal salesman ke paas rehta hai, agle din PRS me judta hai), {dmg} pcs damage (₹{d}, DIFFR me kata).',
+    'Monthly statement (PDF)': 'Mahine ka statement (PDF)',
+    'Print / Save PDF': 'Print / PDF save',
+    'In the print screen choose "Save as PDF", then share the PDF on WhatsApp.': 'Print screen me "Save as PDF" chuno, phir wo PDF WhatsApp pe bhej do.',
     /* ---- settings ---- */
     'Each phone remembers its own language.': 'Har phone apni bhasha yaad rakhta hai.',
     'Excel for the CA': 'CA ke liye Excel',
