@@ -42,7 +42,14 @@
   /* ---------- Prataap Snacks (SAP layout) ---------- */
   function parsePrataap(rows) {
     const out = { format: 'Prataap Snacks', supplier: 'PRATAAP SNACKS LTD', items: [], warnings: [] };
-    let cur = null, lastItem = null, inItems = false, done = false;
+    let cur = null, lastItem = null, inItems = false, done = false, pendingNums = null;
+    const fillNew = (it, n) => {
+      it.ctn = n[0]; it.rate = n[1];
+      const t = n.slice(2);                                   // [disc?] gst% net cgst sgst igst total
+      [it.amount, it.cgst, it.sgst, it.igst, it.lineTotal] = t.slice(-5);
+      it.gst = t[t.length - 6]; it.disc = t.length >= 7 ? t[0] : 0;
+      out.items.push(it); lastItem = it; cur = null;
+    };
     for (const r of rows) {
       const S = r.segs, line = S.join(' ');
       if (/Invoice No\./i.test(line) && !out.billNo) out.billNo = S[S.length - 1];
@@ -60,6 +67,16 @@
       if (/Total Cartons/i.test(line)) { const i = S.findIndex(s => /Total Cartons/i.test(s)); out.statedCtn = N(S[i + 1]); }
       if (!inItems || done) continue;
       if (/^Page \d+ of \d+/i.test(S[0])) continue;
+      const hsnAt = S.findIndex((x, k) => k > 1 && /^\d{6,8}$/.test(x));
+      if (/^\d{1,3}$/.test(S[0]) && hsnAt > 1) {                                             // 2026-12 layout: "1 | YD Namkeen … | 21069099 | Carton"
+        cur = { sr: +S[0], desc: S.slice(1, hsnAt).join(' '), hsn: S[hsnAt], unit: S[hsnAt + 1] || '' };
+        if (pendingNums) { fillNew(cur, pendingNums); pendingNums = null; }
+        continue;
+      }
+      if (S.length >= 7 && S.every(isNum)) {                                                  // 2026-12 layout number row: qty rate [disc] gst% net cgst sgst igst total
+        if (cur && cur.hsn) { fillNew(cur, S.map(N)); } else pendingNums = S.map(N);
+        continue;
+      }
       if (/^\d{1,3}$/.test(S[0]) && S.length >= 2 && !/^\d{6,8}$/.test(S[1])) {           // "1  YD Namkeen Chulbule Cream N"
         cur = { sr: +S[0], desc: S.slice(1).join(' ') }; continue;
       }
