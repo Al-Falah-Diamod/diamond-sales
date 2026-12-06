@@ -166,11 +166,11 @@
     if (!A.apiUrl()) return renderSetupUrl();
     if (!A.token() || !S.user) return renderLogin();
     renderShell();
-    const fresh = A.read('boot', { ym: S.ym }, 'boot');
+    const fresh = A.read('boot', { ym: S.ym }, 'boot', { fresh: true });
     const cached = A.cached('boot');
     if (cached && cached.user && S.user && cached.user.id === S.user.id) {
       // open instantly from the last boot; the server's answer (1–3 s) updates it in the background
-      applyBoot(cached); A.flush(); route();
+      applyBoot(cached); A.flush(); route(); setTimeout(prefetch, 1500);
       fresh.then(b => {
         const before = JSON.stringify([S.salesmen, S.user && S.user.role]);
         applyBoot(b);
@@ -193,6 +193,14 @@
     A.flush();
     route();
     warnOldApi();
+    setTimeout(prefetch, 1500);
+  }
+  // warm the phone's copies of the lists most screens need, so the first visit is quick too
+  function prefetch() {
+    if (!S.user || !A.apiUrl() || !navigator.onLine) return;
+    const list = [['products', {}, 'products'], ['stock', {}, 'stock']];
+    if (isBoss()) list.push(['month', { ym: S.ym, sid: '' }, 'month_' + S.ym + '|'], ['stockIns', {}, 'stockin_all']);
+    list.forEach(([a, p, k]) => { if (!A.cached(k)) A.read(a, p, k).catch(() => { }); });
   }
   window.addEventListener('df-auth', () => { S.user = null; renderLogin(); toast(t('Please log in again')); });
   window.addEventListener('df-synced', e => {
@@ -202,6 +210,18 @@
     const editing = ['bill', 'loading', 'evening', 'stockin', 'settings', 'purchase', 'sheet'].includes(S.view);   // never wipe a form in progress
     if (!editing && !document.querySelector('.scrim') && !document.activeElement.matches('input,select,textarea')) route(true);
   });
+  // a newer copy came from the server: redraw the screen, unless the user has started typing on it
+  let freshT = null;
+  window.addEventListener('df-fresh', () => {
+    S.staleData = true;
+    clearTimeout(freshT);
+    freshT = setTimeout(() => {
+      const busy = S.formTouched || document.querySelector('.scrim') || document.getElementById('printwrap') || (document.activeElement && document.activeElement.matches('input,select,textarea'));
+      if (!busy && S.user) route(true);
+    }, 250);
+  });
+  document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#view')) S.formTouched = true; }, true);
+  document.addEventListener('change', e => { if (e.target.closest && e.target.closest('#view') && !e.target.matches('#smSel,[id$=Sel],input[type=month]')) S.formTouched = true; }, true);
   function bindLang(id) { const s = $('#' + id); if (s) s.onchange = e => { I.setLang(e.target.value); start(); }; }
 
   /* ---------------- setup (API link) ---------------- */
@@ -231,7 +251,7 @@
     bindLang('lang');
     $('#chg').onclick = e => { e.preventDefault(); A.setApiUrl(''); renderSetupUrl(); };
     let users = A.cached('loginList') || [];
-    try { users = await A.read('loginList', {}, 'loginList'); } catch (e) { if (!users.length) { $('#users').innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; return; } }
+    try { users = await A.read('loginList', {}, 'loginList', { fresh: true }); } catch (e) { if (!users.length) { $('#users').innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; return; } }
     let sel = null, pin = '';
     const draw = () => { $$('#dots i').forEach((d, i) => d.classList.toggle('f', i < pin.length)); };
     $('#users').innerHTML = users.map(u => `<button data-id="${esc(u.id)}">${esc(u.name)}<small>${esc(roleTxt(u.role))}</small></button>`).join('') || `<p class="muted">${t('No users yet. Run setup() in Apps Script first.')}</p>`;
@@ -338,6 +358,8 @@
     const views = boss ? BOSS : isGodown() ? GODOWN : SALES;
     if (!S.view || !views[S.view]) S.view = boss ? 'dash' : isGodown() ? 'loading' : 'today';
     $$('[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
+    if (S.staleData) { S.staleData = false; S.months = {}; S.products = null; }
+    S.formTouched = false;
     const fn = views[S.view], tok = ++navTok;
     Promise.resolve(fn(soft)).catch(e => { console.error(e); if (tok === navTok) $('#view').innerHTML = `<div class="banner red">${esc(errMsg(e))}</div>`; });
   }
@@ -1284,7 +1306,7 @@
         try {
           const saved = await A.call('saveUser', { user: x });
           if (saved && saved.role && saved.role !== x.role) { $('#uerr', el).textContent = t('Saved as {got}, not {want} — the server code (Code.gs) is old. Deploy the new version, then edit this user again.', { got: roleTxt(saved.role), want: roleTxt(x.role) }); usersCard(); return; }
-          close(); toast(t('Saved')); usersCard(); const b = await A.read('boot', { ym: S.ym }, 'boot'); S.salesmen = b.salesmen; } catch (e) { $('#uerr', el).textContent = errMsg(e); }
+          close(); toast(t('Saved')); usersCard(); const b = await A.read('boot', { ym: S.ym }, 'boot', { fresh: true }); S.salesmen = b.salesmen; } catch (e) { $('#uerr', el).textContent = errMsg(e); }
       };
     });
   }

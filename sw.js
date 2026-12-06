@@ -1,5 +1,5 @@
 /* Service worker: app shell works offline. API calls (POST) always go to the network. */
-const VERSION = 'df-v1.4.9';
+const VERSION = 'df-v1.4.10';
 const SHELL = ['./', './index.html', './styles.css', './config.js', './i18n.js', './core.js', './api.js', './app.js', './invoice.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const LAZY = ['./lib/exceljs.min.js', './lib/pdf.min.js', './lib/pdf.worker.min.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });

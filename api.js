@@ -61,6 +61,34 @@
     return j.data;
   }
 
+  /* Show-saved-then-refresh: a screen opens at once from the copy saved on the phone,
+     the server's answer (Google takes 2–4 s) comes in the background and the screen
+     redraws only if something changed. After any save the saved copies are marked old,
+     so the next read waits for the server and never shows pre-save numbers. */
+  const READS = { ping: 1, loginList: 1, boot: 1, month: 1, bills: 1, payments: 1, shops: 1, shopLedger: 1, purchases: 1, purchaseTemplates: 1, users: 1, me: 1, products: 1, stockIns: 1, stock: 1, monthChain: 1, usage: 1 };
+  const SWR_MAX_AGE = 12 * 3600e3, SWR_QUIET = 20e3;
+  const inflight = {};
+  function invalidateCaches() {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i); if (!k || k.indexOf('df_c_') !== 0 || k === 'df_c_boot' || k === 'df_c_loginList') continue;
+        const c = LS.get(k, null); if (c && c.at) { c.at = 0; LS.set(k, c); }
+      }
+    } catch (e) { }
+  }
+  function refresh(action, payload, cacheKey, old) {
+    if (inflight[cacheKey]) return inflight[cacheKey];
+    inflight[cacheKey] = raw(action, payload).then(d => {
+      const cur = LS.get('df_c_' + cacheKey, null);
+      if (cur && cur.at === 0 && old && old.at !== 0) return d;        // a save happened meanwhile: this answer may be older than it
+      LS.set('df_c_' + cacheKey, { at: Date.now(), d });
+      API.online = true; emit();
+      if (!old || JSON.stringify(old.d) !== JSON.stringify(d)) window.dispatchEvent(new CustomEvent('df-fresh', { detail: { cacheKey } }));
+      return d;
+    }).catch(e => { if (e.code === 'NET') { API.online = false; emit(); } }).finally(() => { delete inflight[cacheKey]; });
+    return inflight[cacheKey];
+  }
+
   let flushing = null;
   const API = {
     LS, uid, apiUrl,
@@ -75,7 +103,14 @@
     },
     logout() { LS.del('df_token'); LS.del('df_user'); emit(); },
     /** read call; on network failure returns cached copy (if any) with .fromCache */
-    async read(action, payload, cacheKey) {
+    async read(action, payload, cacheKey, opts) {
+      if (cacheKey && !(opts && opts.fresh)) {
+        const c = LS.get('df_c_' + cacheKey, null);
+        if (c && c.at && Date.now() - c.at < SWR_MAX_AGE && c.d && typeof c.d === 'object') {
+          if (Date.now() - c.at > SWR_QUIET) refresh(action, payload, cacheKey, c);
+          return Array.isArray(c.d) ? c.d.slice() : Object.assign({}, c.d);
+        }
+      }
       try {
         const d = await raw(action, payload);
         if (cacheKey) LS.set('df_c_' + cacheKey, { at: Date.now(), d });
@@ -89,7 +124,12 @@
     },
     cached(cacheKey) { const c = LS.get('df_c_' + cacheKey, null); return c ? c.d : null; },
     /** direct (online-only) write, used by admin screens */
-    call: raw,
+    async call(action, payload, timeoutMs) {
+      const d = await raw(action, payload, timeoutMs);
+      if (!READS[action]) invalidateCaches();
+      return d;
+    },
+    invalidate: invalidateCaches,
     queue() { return LS.get('df_queue', []); },
     /** queued write; label is shown in the pending list */
     write(action, payload, label) {
@@ -123,6 +163,7 @@
               return Object.assign({}, o, { error: r.error });
             }).filter(Boolean);
             LS.set('df_queue', now); emit();
+            invalidateCaches();
             window.dispatchEvent(new CustomEvent('df-synced', { detail: res.results }));
           }
         } finally { emit(); }
