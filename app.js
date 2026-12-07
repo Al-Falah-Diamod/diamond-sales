@@ -1035,16 +1035,6 @@
     $('#pwx', ov).onclick = () => { window.removeEventListener('resize', fit); window.onbeforeprint = window.onafterprint = null; ov.remove(); document.body.classList.remove('printing'); document.title = old; };
     $('#pwp', ov).onclick = () => window.print();
   }
-  function ruleCard(master, ym) {
-    const box = $('#ruleCard'); if (!box) return;
-    const cur = (master.rules && master.rules.overStock) || 'block';
-    box.innerHTML = `<h3>${t('Loading more than godown stock')}</h3>
-      <label class="f"><select id="rost"><option value="block" ${cur === 'block' ? 'selected' : ''}>${t('Stop — load only what is in the godown')}</option><option value="warn" ${cur === 'warn' ? 'selected' : ''}>${t('Only warn (emergency, e.g. bill not entered yet)')}</option></select></label>`;
-    $('#rost').onchange = async e => {
-      master.rules = Object.assign({}, master.rules, { overStock: e.target.value });
-      try { await A.call('saveMaster', { ym, master }); if (ym === S.ym) S.master = master; S.months = {}; toast(t('Saved')); } catch (err) { toast(errMsg(err)); }
-    };
-  }
   async function invSetupCard(master, ym) {
     const box = $('#invCard'); if (!box) return;
     const products = await loadProducts(); if (!$('#invCard')) return;
@@ -1271,7 +1261,6 @@
       <div class="card" id="usersCard"></div>
       <div class="card" id="prodCard"><p class="tiny">${t('Loading…')}</p></div>
       <div class="card" id="storeCard"><h3>${t('Storage (Google Sheet)')} <span class="sp"></span><button class="btn sm" id="stchk">${t('Check')}</button></h3><p class="tiny" style="margin:-4px 0 0">${t('A Google Sheet holds 1 crore cells. Check once a month.')}</p><div id="stbox"></div></div>
-      <div class="card" id="ruleCard"></div>
       <div class="card" id="invCard"><p class="tiny">${t('Loading…')}</p></div>
       <div class="card"><h3>${t('Products & rates')} · ${monthName(ym)} <span class="sp"></span><button class="btn sm primary" id="msave">${t('Save rates')}</button></h3><p class="tiny" style="margin-top:-4px">${t('These rates are for this month. A new month copies the previous month.')}</p><div id="mbox"><p class="tiny">${t('Loading…')}</p></div></div></div>`;
     mb.bind();
@@ -1295,7 +1284,6 @@
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = JSON.parse(JSON.stringify((m.master && m.master.master) || S.master || C.defaultMaster()));
     productsCard(master).catch(e => { const b = $('#prodCard'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
-    ruleCard(master, ym);
     invSetupCard(master, ym).catch(e => { const b = $('#invCard'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
     const gopt = g => [['IND', t('Own rate')], ...C.GROUPS.map(x => [x.id, t('{name} group', { name: x.name })])].map(([id, n]) => `<option value="${id}" ${id === g ? 'selected' : ''}>${n}</option>`).join('');
     $('#mbox').innerHTML = `<div class="grid3" style="margin-bottom:10px">${C.GROUPS.map(g => `<label class="f">${t('{name} group ₹/pc', { name: g.name })}<input data-gr="${g.id}" inputmode="decimal" value="${master.groupRates[g.id]}"></label>`).join('')}<label class="f">${t('20/- deduction ₹')}<input id="r20" inputmode="decimal" value="${master.rate20}"></label></div>
@@ -1669,20 +1657,16 @@
     const save = async next => {
       if ($$('#lfl input.bad').length) return toast(t('A number in a red box is wrong'));
       let over = short();
-      if (over.length && !next.force) {        // check once more against the server's latest stock before stopping
+      if (over.length) {                       // check once more against the server's latest stock before stopping
         try { const fresh = await A.read('stock', {}, 'stock', { fresh: true }); Object.keys(left).forEach(k => delete left[k]); fresh.forEach(x => { left[x.pid] = x.left; }); over = short(); } catch (e) { }
       }
-      if (over.length && !next.force) {
-        const master = (m.master && m.master.master) || S.master || {};
-        const blocked = ((master.rules && master.rules.overStock) || 'block') === 'block';
+      if (over.length) {                       // loading only from godown stock — no override
         return sheet(`<h3>${t('Not enough stock in the godown')}</h3>
           <p class="muted">${t('{n} products are loaded more than the godown has:', { n: over.length })}</p>
           <div class="list" style="max-height:40vh;overflow:auto">${over.map(x => `<div class="kv"><span>${esc(x.p.name)}</span><b class="neg">${ctnTxt(x.want, x.p.pkg)} / ${ctnTxt(Math.max(0, x.have), x.p.pkg)}</b></div>`).join('')}</div>
           <p class="tiny">${t('Loading / in godown. Maybe the company bill is not entered in Stock in yet, or a number is wrong.')}</p>
-          ${blocked ? `<p class="banner red">${t('Loading is allowed only from stock in the godown. Enter the company bill first (Purchase bills or Stock in), then load.')}</p>` : ''}
-          <div class="acts"><button class="btn primary" data-close>${t('Go back and fix')}</button>${blocked ? '' : `<button class="btn" id="lforce">${t('Save anyway')}</button>`}</div>`, (el, close) => {
-          const f = $('#lforce', el); if (f) f.onclick = () => { close(); save({ next: next.next, force: true }); };
-        });
+          <p class="banner red">${t('Loading is allowed only from stock in the godown. Enter the company bill first (Purchase bills or Stock in), then load.')}</p>
+          <div class="acts"><button class="btn primary" data-close>${t('Go back and fix')}</button></div>`);
       }
       next = next.next;
       A.write('saveLoading', { date, sid, sku: qty }, `${t('Loading')} ${smName(sid)} ${date}`);
