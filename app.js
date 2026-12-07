@@ -1131,14 +1131,7 @@
       const b = list.find(x => x.id === btn.dataset.addst); if (!b) return;
       const prods = await loadProducts(); if (!prods.length) return toast(t('The admin has not added the product list yet.'));
       const inv = { supplier: b.supplier, billNo: b.billNo, date: b.date, items: (b.items || []).filter(it => C.num(it.ctn) > 0).map(it => ({ desc: it.desc, ctn: it.ctn, unit: it.unit || 'ctn' })) };
-      stockMapSheet(inv, prods, (inv2, use, skipped) => {
-        if (!use.length) return toast(t('Fill at least one line'));
-        const sku = {}; use.forEach(l => { const cur = sku[l.pid] || { c: '', p: '' }; sku[l.pid] = { c: String(Math.round((C.num(cur.c) + l.qty) * 100) / 100), p: '' }; });
-        const company = String(b.supplier || '').replace(/\s+(PVT\.?\s*)?(LTD\.?|LIMITED)$/i, '').replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase());
-        A.write('saveStockIn', { stockIn: { id: A.uid('in'), date: b.date, kind: 'purchase', company, billNo: b.billNo || '', sku } }, `${t('Stock in')} ${company} ${b.date}`);
-        toast(t('Added to godown stock: {n} lines{s}', { n: use.length, s: skipped ? ' · ' + t('{k} skipped', { k: skipped }) : '' }), 5000);
-        A.flush().catch(() => { }).finally(() => { if (S.view === 'purchase') go('purchase', { ym }); });
-      });
+      autoAddStock(inv, prods, { after: () => { if (S.view === 'purchase') go('purchase', { ym }); } });
     });
   };
   /** A PDF that has no readable text (a photo scanned to PDF) or an unknown layout → offer the manual bill */
@@ -1253,7 +1246,15 @@
         if (!out.items.length) return toast(t('Fill at least one line'));
         const map = LS.get('df_pdfmap', {}); out.items.forEach(it => { const k = window.Invoice ? window.Invoice.normKey(it.desc) : ''; if (k && it.slot >= 0) map[k] = it.slot; }); LS.set('df_pdfmap', map);
         const btn = $('#psave', el); btn.disabled = true;
-        try { await A.call('savePurchase', { purchase: out }); close(); toast(t('Purchase saved')); S.months = {}; go('purchase', { ym: out.date.slice(0, 7) }); }
+        try {
+          await A.call('savePurchase', { purchase: out }); close(); toast(t('Purchase saved')); S.months = {};
+          const ymOut = out.date.slice(0, 7);
+          go('purchase', { ym: ymOut });
+          if (!existing && !out.direct) {
+            const prods = await loadProducts();
+            if (prods.length) autoAddStock({ supplier: out.supplier, billNo: out.billNo, date: out.date, items: out.items.filter(it => C.num(it.ctn) > 0).map(it => ({ desc: it.desc, ctn: it.ctn, unit: it.unit || 'ctn' })) }, prods, { quietDup: true, after: () => { if (S.view === 'purchase') go('purchase', { ym: ymOut }); } });
+          }
+        }
         catch (e) { toast(errMsg(e), 4000); btn.disabled = false; }
       };
       const del = $('#pdel', el); if (del) del.onclick = () => confirmBox(t('Delete this bill?'), esc(b.supplier + ' ' + b.billNo), t('Delete'), async () => { try { await A.call('deletePurchase', { id: b.id }); close(); go('purchase', { ym: b.date.slice(0, 7) }); } catch (e) { toast(errMsg(e)); } }, true);
@@ -1439,7 +1440,7 @@
       <div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
   }
   /** company invoice PDF → fill the Stock-in form (godown keeper or admin) */
-  async function pdfToStockIn(file, prods, onFill) {
+  async function pdfToStockIn(file, prods, onFill, opts) {
     try { await loadScript('lib/pdf.min.js'); await loadScript('invoice.js'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js'; }
     catch (err) { return toast(t('PDF reader did not load — check the internet')); }
     let inv;
@@ -1449,32 +1450,55 @@
       if (pages.reduce((a, pg) => a + pg.map(i => i.str).join('').replace(/\s/g, '').length, 0) < 40) return sheet(`<h3>${t('This PDF cannot be read')}</h3><p class="muted">${t('{file} has no text inside — it is a photo saved as PDF. Scanner apps make a picture, not a computer PDF, so the app cannot read the numbers.', { file: esc(file.name) })}</p><p>${t('Fill the cartons by hand below.')}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
       inv = window.Invoice.parseInvoice(pages);
     } catch (err) { return sheet(`<h3>${t('This PDF cannot be read')}</h3><p class="muted">${esc(file.name + ': ' + errMsg(err))}</p><p>${t('Fill the cartons by hand below.')}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`); }
-    return stockMapSheet(inv, prods, onFill);
+    return stockMapSheet(inv, prods, onFill, opts);
+  }
+  const coShort = c => String(c || '').replace(/\s+(PVT\.?\s*)?(LTD\.?|LIMITED)$/i, '').replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase());
+  /** a company bill goes straight into godown stock; only lines whose product the app does not know yet are asked */
+  function autoAddStock(inv, prods, opts) {
+    opts = opts || {};
+    return stockMapSheet(inv, prods, (inv2, use, skipped) => {
+      if (!use.length) { toast(t('Nothing added — no line had a product')); return; }
+      const sku = {}; use.forEach(l => { const cur = sku[l.pid] || { c: '', p: '' }; sku[l.pid] = { c: String(Math.round((C.num(cur.c) + l.qty) * 100) / 100), p: '' }; });
+      const company = coShort(inv.supplier) || t('Company');
+      const date = inv.date && /^\d{4}-\d{2}-\d{2}$/.test(inv.date) ? inv.date : todayIso();
+      A.write('saveStockIn', { stockIn: { id: A.uid('in'), date, kind: 'purchase', company, billNo: inv.billNo || '', sku } }, `${t('Stock in')} ${company} ${date}`);
+      const ctn = use.reduce((a, l) => a + l.qty, 0);
+      toast(t('Added to godown stock: {c} ctn, {n} lines{s}', { c: fmt(ctn, ctn % 1 ? 2 : 0), n: use.length, s: skipped ? ' · ' + t('{k} skipped', { k: skipped }) : '' }), 5000);
+      if (opts.after) A.flush().catch(() => { }).finally(opts.after);
+    }, { auto: true, quietDup: opts.quietDup });
   }
   /** bill lines → pick the product for each line once (the app remembers), then hand the lines on */
-  async function stockMapSheet(inv, prods, onFill) {
+  async function stockMapSheet(inv, prods, onFill, opts) {
+    opts = opts || {};
     const hit = await findStockInBill(inv.billNo, inv.supplier);
-    if (hit) return billDoneSheet(inv.billNo, hit);
+    if (hit) return opts.quietDup ? toast(t('Bill {no}: its stock was already added to the godown on {date}.', { no: inv.billNo, date: hit.date }), 5000) : billDoneSheet(inv.billNo, hit);
     const act = prods.filter(p => p.active !== false);
-    const lines = inv.items.map(it => Object.assign({ desc: it.desc, qty: C.num(it.ctn), unit: it.unit || '' }, matchProduct(it.desc, act)));
-    const opts = sel => `<option value="">— ${t('skip this line')} —</option>` + act.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    const all = inv.items.map(it => Object.assign({ desc: it.desc, qty: C.num(it.ctn), unit: it.unit || '' }, matchProduct(it.desc, act)));
+    const sure = l => l.pid && (l.status === 'saved' || l.status === 'auto');
+    const finish = () => {
+      const use = all.filter(l => l.pid && l.qty > 0);
+      const map = all.filter(l => l.pid && l.touched).map(l => ({ key: aliasKey(l.desc), pid: l.pid }));
+      if (map.length) {
+        A.write('addAliases', { map }, t('Remember PDF products'));
+        map.forEach(mp => { const p = S.prodById[mp.pid]; if (p) { (S.products || []).forEach(o => { o.aliases = (o.aliases || []).filter(k => k !== mp.key); }); p.aliases = (p.aliases || []).concat(mp.key); } });
+      }
+      onFill(inv, use, all.filter(l => l.qty > 0).length - use.length);
+    };
+    if (opts.auto && all.every(l => sure(l) || !(l.qty > 0))) return finish();      // every product known: straight in, nothing to ask
+    const lines = opts.auto ? all.filter(l => !sure(l) && l.qty > 0) : all;
+    if (opts.auto) lines.forEach(l => { l.touched = true; });
+    const optHtml = sel => `<option value="">— ${t('skip this line')} —</option>` + act.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
     const badge = st => ({ saved: `<span class="pos">✓ ${t('remembered')}</span>`, auto: `<span class="pos">✓ ${t('matched')}</span>`, check: `<span class="neg">⚠ ${t('check')}</span>`, none: `<span class="neg">✗ ${t('pick the product')}</span>` }[st] || '');
     const totC = lines.reduce((a, l) => a + l.qty, 0);
     sheet(`<h3>${esc(inv.supplier || t('Invoice'))} · ${esc(inv.billNo || '')}</h3>
       <p class="tiny" style="margin-top:-6px">${esc(inv.date || '')} · ${t('{n} lines', { n: lines.length })} · ${fmt(totC)} ctn${inv.statedCtn ? ` (${t('bill says')} ${fmt(inv.statedCtn)})` : ''}</p>
-      <p class="tiny">${t('Lines marked ⚠ or ✗: pick the right product once — next time the app remembers it.')}</p>
-      <div class="list" style="max-height:52vh;overflow:auto">${lines.map((l, i) => `<div class="pmap" data-i="${i}"><div class="nm"><b>${esc(l.desc)}</b><small>${fmt(l.qty)} ${esc(l.unit || 'ctn')} · <span class="bd">${badge(l.status)}</span></small></div><select>${opts(l.pid)}</select></div>`).join('')}</div>
-      <div class="acts"><button class="btn" data-close>${t('Cancel')}</button><button class="btn primary" id="pfill">${t('Fill the form')}</button></div>`, (el, close) => {
+      ${opts.auto ? `<p class="banner">${t('{k} of {n} lines are new to the app. Pick their product once — the other lines are added as they are, and next time these too go in by themselves.', { k: lines.length, n: all.length })}</p>` : `<p class="tiny">${t('Lines marked ⚠ or ✗: pick the right product once — next time the app remembers it.')}</p>`}
+      <div class="list" style="max-height:52vh;overflow:auto">${lines.map((l, i) => `<div class="pmap" data-i="${i}"><div class="nm"><b>${esc(l.desc)}</b><small>${fmt(l.qty)} ${esc(l.unit || 'ctn')} · <span class="bd">${badge(l.status)}</span></small></div><select>${optHtml(l.pid)}</select></div>`).join('')}</div>
+      <div class="acts"><button class="btn" data-close>${t('Cancel')}</button><button class="btn primary" id="pfill">${opts.auto ? t('Add to godown stock') : t('Fill the form')}</button></div>`, (el, close) => {
       $$('.pmap', el).forEach(row => { const l = lines[+row.dataset.i]; $('select', row).onchange = ev => { l.pid = ev.target.value; l.status = l.pid ? 'saved' : 'none'; l.touched = true; $('.bd', row).innerHTML = l.pid ? `<span class="pos">✓ ${t('chosen')}</span>` : badge('none'); }; });
       $('#pfill', el).onclick = () => {
-        const use = lines.filter(l => l.pid && l.qty > 0);
-        const map = use.map(l => ({ key: aliasKey(l.desc), pid: l.pid }));
-        if (map.length) {
-          A.write('addAliases', { map }, t('Remember PDF products'));
-          map.forEach(mp => { const p = S.prodById[mp.pid]; if (p) { (S.products || []).forEach(o => { o.aliases = (o.aliases || []).filter(k => k !== mp.key); }); p.aliases = (p.aliases || []).concat(mp.key); } });
-        }
-        close();
-        onFill(inv, use, lines.length - use.length);
+        if (!opts.auto) lines.forEach(l => { if (l.pid) l.touched = true; });
+        close(); finish();
       };
     });
   }
@@ -1557,7 +1581,18 @@
     const fl = flavourList($('#sfl'), { products: prods, qty: e.sku, locked, onlyFilled: !isNew, onChange: totDraw });
     const pb = $('#spdf'); if (pb) {
       pb.onclick = () => $('#spf').click();
-      $('#spf').onchange = ev => { const f = ev.target.files[0]; ev.target.value = ''; if (f) pdfToStockIn(f, prods, (inv, use, skipped) => {
+      $('#spf').onchange = ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+        if (isNew && !opening) return pdfToStockIn(f, prods, (inv, use, skipped) => {
+          const sku = {}; use.forEach(l => { const cur = sku[l.pid] || { c: '', p: '' }; sku[l.pid] = { c: String(r2(C.num(cur.c) + l.qty)), p: '' }; });
+          const company = coShort(inv.supplier) || $('#sco').value.trim() || t('Company');
+          const date = inv.date || $('#sdt').value || todayIso();
+          if (!use.length) return toast(t('Nothing added — no line had a product'));
+          A.write('saveStockIn', { stockIn: { id: e.id, date, kind: 'purchase', company, billNo: inv.billNo || '', sku } }, `${t('Stock in')} ${company} ${date}`);
+          const ctn = use.reduce((a, l) => a + l.qty, 0);
+          toast(t('Added to godown stock: {c} ctn, {n} lines{s}', { c: fmt(ctn, ctn % 1 ? 2 : 0), n: use.length, s: skipped ? ' · ' + t('{k} skipped', { k: skipped }) : '' }), 5000);
+          go('stockin', { ym: date.slice(0, 7) });
+        }, { auto: true });
+        pdfToStockIn(f, prods, (inv, use, skipped) => {
         use.forEach(l => { const cur = e.sku[l.pid] || { c: '', p: '' }; e.sku[l.pid] = { c: String(r2(C.num(cur.c) + l.qty)), p: cur.p || '' }; });
         if (!opening) { if (inv.supplier) $('#sco').value = inv.supplier.replace(/\s+(PVT\.?\s*)?(LTD\.?|LIMITED)$/i, '').replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase()); if (inv.billNo) $('#sbn').value = inv.billNo; }
         if (inv.date) $('#sdt').value = inv.date;
