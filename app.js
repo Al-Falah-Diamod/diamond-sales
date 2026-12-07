@@ -1035,6 +1035,17 @@
     $('#pwx', ov).onclick = () => { window.removeEventListener('resize', fit); window.onbeforeprint = window.onafterprint = null; ov.remove(); document.body.classList.remove('printing'); document.title = old; };
     $('#pwp', ov).onclick = () => window.print();
   }
+  function ruleCard(master, ym) {
+    const box = $('#ruleCard'); if (!box) return;
+    const cur = (master.rules && master.rules.overStock) || 'warn';
+    box.innerHTML = `<h3>${t('Loading more than godown stock')}</h3>
+      <label class="f"><select id="rost"><option value="warn" ${cur === 'warn' ? 'selected' : ''}>${t('Warn, but allow saving')}</option><option value="block" ${cur === 'block' ? 'selected' : ''}>${t('Stop the godown keeper (admin / manager can still save)')}</option></select></label>
+      <p class="tiny">${t('Turn on "Stop" only after the opening stock and every company bill are entered in Stock in — otherwise correct loadings get stopped too.')}</p>`;
+    $('#rost').onchange = async e => {
+      master.rules = Object.assign({}, master.rules, { overStock: e.target.value });
+      try { await A.call('saveMaster', { ym, master }); if (ym === S.ym) S.master = master; S.months = {}; toast(t('Saved')); } catch (err) { toast(errMsg(err)); }
+    };
+  }
   async function invSetupCard(master, ym) {
     const box = $('#invCard'); if (!box) return;
     const products = await loadProducts(); if (!$('#invCard')) return;
@@ -1102,6 +1113,8 @@
           let inv;
           try { inv = window.Invoice.parseInvoice(pages); } catch (perr) { noTextPdf(f.name, ym, master, errMsg(perr)); continue; }
           if (list.some(x => x.billNo === inv.billNo && x.supplier === inv.supplier)) { toast(t('{no} is already saved', { no: inv.billNo })); continue; }
+          const inGodown = await findStockInBill(inv.billNo, inv.supplier);
+          if (inGodown) toast(t('Bill {no}: its stock was already added to the godown on {date}.', { no: inv.billNo, date: inGodown.date }), 5000);
           const map = LS.get('df_pdfmap', {});
           const items = inv.items.map(it => { const k = window.Invoice.normKey(it.desc); let slot = -1; if (k in map) slot = map[k]; else { const sg = window.Invoice.suggestSlot(it.desc, master, g => master.groupRates[g]); slot = sg.slot; } return { desc: it.desc, hsn: it.hsn || '', ctn: it.ctn, unit: it.unit || '', rate: it.rate, amount: it.amount, gst: it.gst ?? '', slot }; });
           editPurchase({ id: A.uid('pur'), date: inv.date || ym + '-01', supplier: inv.supplier || '', billNo: inv.billNo || '', shipTo: inv.shipTo || '', direct: !!(inv.shipTo && !/al\s*falah/i.test(inv.shipTo)), items, taxable: inv.taxable, cgst: inv.cgst, sgst: inv.sgst, igst: inv.igst, roundOff: inv.roundOff, tcs: inv.tcs || 0, total: inv.total, statedCtn: inv.statedCtn, format: inv.format, warnings: inv.warnings, fileName: f.name }, master);
@@ -1110,9 +1123,23 @@
     };
     const tot = list.reduce((a, b) => a + C.num(b.total), 0), ctn = list.reduce((a, b) => a + (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0), 0);
     $('#pb').innerHTML = `<div class="stats"><div class="stat"><span>${t('Bills')}</span><b>${list.length}</b></div><div class="stat"><span>${t('Cartons')}</span><b>${fmt(ctn)}</b></div><div class="stat hl"><span>${t('Purchase total')}</span><b>${money(tot)}</b></div></div>
-      <div class="card"><div class="list">${list.sort((a, b) => b.date.localeCompare(a.date)).map(b => `<div class="row" data-id="${esc(b.id)}"><div class="main"><b>${esc(b.supplier)} · ${esc(b.billNo)}</b><small>${esc(b.date)} · ${fmt((b.items || []).reduce((x, it) => x + C.num(it.ctn), 0))} ctn${b.direct ? ' · ' + t('direct dispatch') : ''}${(b.items || []).some(it => !(it.slot >= 0)) ? ` · <span class="neg">${t('column not set')}</span>` : ''}${b.direct ? '' : (() => { const g = godownCtn(b), bc = (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0); return g === null ? ` · <span class="neg">${t('godown has not entered it')}</span>` : Math.abs(g - bc) < 0.05 ? ` · <span class="pos">${t('godown ✓ {n} ctn', { n: fmt(g, g % 1 ? 2 : 0) })}</span>` : ` · <span class="neg">${t('godown counted {n} ctn (difference {d})', { n: fmt(g, g % 1 ? 2 : 0), d: fmt(g - bc, 2) })}</span>`; })()}</small></div><div class="amt">${money(C.num(b.total))}</div></div>`).join('') || `<p class="empty">${t('No purchase this month')}</p>`}</div></div>
+      <div class="card"><div class="list">${list.sort((a, b) => b.date.localeCompare(a.date)).map(b => `<div class="row" data-id="${esc(b.id)}"><div class="main"><b>${esc(b.supplier)} · ${esc(b.billNo)}</b><small>${esc(b.date)} · ${fmt((b.items || []).reduce((x, it) => x + C.num(it.ctn), 0))} ctn${b.direct ? ' · ' + t('direct dispatch') : ''}${(b.items || []).some(it => !(it.slot >= 0)) ? ` · <span class="neg">${t('column not set')}</span>` : ''}${b.direct ? '' : (() => { const g = godownCtn(b), bc = (b.items || []).reduce((x, it) => x + C.num(it.ctn), 0); return g === null ? ` · <span class="neg">${t('godown has not entered it')}</span> <button class="btn sm" data-addst="${esc(b.id)}">+ ${t('Add to godown stock')}</button>` : Math.abs(g - bc) < 0.05 ? ` · <span class="pos">${t('godown ✓ {n} ctn', { n: fmt(g, g % 1 ? 2 : 0) })}</span>` : ` · <span class="neg">${t('godown counted {n} ctn (difference {d})', { n: fmt(g, g % 1 ? 2 : 0), d: fmt(g - bc, 2) })}</span>`; })()}</small></div><div class="amt">${money(C.num(b.total))}</div></div>`).join('') || `<p class="empty">${t('No purchase this month')}</p>`}</div></div>
       <p class="tiny">${t('Each bill is matched with the godown keeper\'s "Stock in" entry by bill number (or same date + company) — a difference means the cartons counted in the godown do not match the bill.')}</p>`;
     $$('#pb [data-id]').forEach(r => r.onclick = () => editPurchase(list.find(b => b.id === r.dataset.id), master, true));
+    $$('#pb [data-addst]').forEach(btn => btn.onclick = async ev => {
+      ev.stopPropagation();
+      const b = list.find(x => x.id === btn.dataset.addst); if (!b) return;
+      const prods = await loadProducts(); if (!prods.length) return toast(t('The admin has not added the product list yet.'));
+      const inv = { supplier: b.supplier, billNo: b.billNo, date: b.date, items: (b.items || []).filter(it => C.num(it.ctn) > 0).map(it => ({ desc: it.desc, ctn: it.ctn, unit: it.unit || 'ctn' })) };
+      stockMapSheet(inv, prods, (inv2, use, skipped) => {
+        if (!use.length) return toast(t('Fill at least one line'));
+        const sku = {}; use.forEach(l => { const cur = sku[l.pid] || { c: '', p: '' }; sku[l.pid] = { c: String(Math.round((C.num(cur.c) + l.qty) * 100) / 100), p: '' }; });
+        const company = String(b.supplier || '').replace(/\s+(PVT\.?\s*)?(LTD\.?|LIMITED)$/i, '').replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase());
+        A.write('saveStockIn', { stockIn: { id: A.uid('in'), date: b.date, kind: 'purchase', company, billNo: b.billNo || '', sku } }, `${t('Stock in')} ${company} ${b.date}`);
+        toast(t('Added to godown stock: {n} lines{s}', { n: use.length, s: skipped ? ' · ' + t('{k} skipped', { k: skipped }) : '' }), 5000);
+        A.flush().catch(() => { }).finally(() => { if (S.view === 'purchase') go('purchase', { ym }); });
+      });
+    });
   };
   /** A PDF that has no readable text (a photo scanned to PDF) or an unknown layout → offer the manual bill */
   function noTextPdf(fileName, ym, master, why) {
@@ -1244,6 +1271,7 @@
       <div class="card" id="usersCard"></div>
       <div class="card" id="prodCard"><p class="tiny">${t('Loading…')}</p></div>
       <div class="card" id="storeCard"><h3>${t('Storage (Google Sheet)')} <span class="sp"></span><button class="btn sm" id="stchk">${t('Check')}</button></h3><p class="tiny" style="margin:-4px 0 0">${t('A Google Sheet holds 1 crore cells. Check once a month.')}</p><div id="stbox"></div></div>
+      <div class="card" id="ruleCard"></div>
       <div class="card" id="invCard"><p class="tiny">${t('Loading…')}</p></div>
       <div class="card"><h3>${t('Products & rates')} · ${monthName(ym)} <span class="sp"></span><button class="btn sm primary" id="msave">${t('Save rates')}</button></h3><p class="tiny" style="margin-top:-4px">${t('These rates are for this month. A new month copies the previous month.')}</p><div id="mbox"><p class="tiny">${t('Loading…')}</p></div></div></div>`;
     mb.bind();
@@ -1267,6 +1295,7 @@
     if (tok !== navTok) return;                 // user moved to another screen meanwhile
     const master = JSON.parse(JSON.stringify((m.master && m.master.master) || S.master || C.defaultMaster()));
     productsCard(master).catch(e => { const b = $('#prodCard'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
+    ruleCard(master, ym);
     invSetupCard(master, ym).catch(e => { const b = $('#invCard'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
     const gopt = g => [['IND', t('Own rate')], ...C.GROUPS.map(x => [x.id, t('{name} group', { name: x.name })])].map(([id, n]) => `<option value="${id}" ${id === g ? 'selected' : ''}>${n}</option>`).join('');
     $('#mbox').innerHTML = `<div class="grid3" style="margin-bottom:10px">${C.GROUPS.map(g => `<label class="f">${t('{name} group ₹/pc', { name: g.name })}<input data-gr="${g.id}" inputmode="decimal" value="${master.groupRates[g.id]}"></label>`).join('')}<label class="f">${t('20/- deduction ₹')}<input id="r20" inputmode="decimal" value="${master.rate20}"></label></div>
@@ -1393,6 +1422,22 @@
     return { pid: best.p.id, status: best.w >= 0.8 && !best.pkgOff && best.s - second.s >= 0.08 ? 'auto' : 'check', score: best.s };
   }
 
+  /** Is this company bill already in godown Stock in? (server list, read fresh when online, plus entries still waiting to sync) */
+  const billKey = b => String(b || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const coWord = c => String(c || '').toUpperCase().replace(/[^A-Z]/g, ' ').trim().split(/\s+/)[0] || '';
+  async function findStockInBill(billNo, company, exceptId) {
+    const k = billKey(billNo); if (!k) return null;
+    let list = A.cached('stockin_all') || [];
+    try { list = await A.read('stockIns', {}, 'stockin_all', { fresh: true }); } catch (e) { }
+    const all = list.concat(qOps('saveStockIn').map(o => Object.assign({ pending: true }, o.payload.stockIn)));
+    return all.find(x => x.id !== exceptId && x.kind !== 'opening' && billKey(x.billNo) === k && (!company || !x.company || coWord(x.company) === coWord(company))) || null;
+  }
+  function billDoneSheet(billNo, hit) {
+    sheet(`<h3>${t('This bill is already processed')}</h3>
+      <p class="banner red">${t('Bill {no} ({co}) was entered on {date} and its stock is already added to the godown.', { no: esc(billNo), co: esc(hit.company || ''), date: esc(hit.date || '') })}${hit.pending ? ' (' + t('waiting to sync') + ')' : ''}</p>
+      <p class="muted">${t('Saving it again would count the same stock twice. To correct it, open that entry in Stock in and change it.')}</p>
+      <div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
+  }
   /** company invoice PDF → fill the Stock-in form (godown keeper or admin) */
   async function pdfToStockIn(file, prods, onFill) {
     try { await loadScript('lib/pdf.min.js'); await loadScript('invoice.js'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js'; }
@@ -1404,15 +1449,19 @@
       if (pages.reduce((a, pg) => a + pg.map(i => i.str).join('').replace(/\s/g, '').length, 0) < 40) return sheet(`<h3>${t('This PDF cannot be read')}</h3><p class="muted">${t('{file} has no text inside — it is a photo saved as PDF. Scanner apps make a picture, not a computer PDF, so the app cannot read the numbers.', { file: esc(file.name) })}</p><p>${t('Fill the cartons by hand below.')}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`);
       inv = window.Invoice.parseInvoice(pages);
     } catch (err) { return sheet(`<h3>${t('This PDF cannot be read')}</h3><p class="muted">${esc(file.name + ': ' + errMsg(err))}</p><p>${t('Fill the cartons by hand below.')}</p><div class="acts"><button class="btn primary" data-close>${t('OK')}</button></div>`); }
+    return stockMapSheet(inv, prods, onFill);
+  }
+  /** bill lines → pick the product for each line once (the app remembers), then hand the lines on */
+  async function stockMapSheet(inv, prods, onFill) {
+    const hit = await findStockInBill(inv.billNo, inv.supplier);
+    if (hit) return billDoneSheet(inv.billNo, hit);
     const act = prods.filter(p => p.active !== false);
     const lines = inv.items.map(it => Object.assign({ desc: it.desc, qty: C.num(it.ctn), unit: it.unit || '' }, matchProduct(it.desc, act)));
-    const seen = (A.cached('stockin_all') || []).find(x => x.billNo && inv.billNo && String(x.billNo).replace(/\s/g, '').toUpperCase() === String(inv.billNo).replace(/\s/g, '').toUpperCase());
     const opts = sel => `<option value="">— ${t('skip this line')} —</option>` + act.map(p => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
     const badge = st => ({ saved: `<span class="pos">✓ ${t('remembered')}</span>`, auto: `<span class="pos">✓ ${t('matched')}</span>`, check: `<span class="neg">⚠ ${t('check')}</span>`, none: `<span class="neg">✗ ${t('pick the product')}</span>` }[st] || '');
     const totC = lines.reduce((a, l) => a + l.qty, 0);
     sheet(`<h3>${esc(inv.supplier || t('Invoice'))} · ${esc(inv.billNo || '')}</h3>
       <p class="tiny" style="margin-top:-6px">${esc(inv.date || '')} · ${t('{n} lines', { n: lines.length })} · ${fmt(totC)} ctn${inv.statedCtn ? ` (${t('bill says')} ${fmt(inv.statedCtn)})` : ''}</p>
-      ${seen ? `<p class="banner red">${t('This bill number is already entered on {date}. Saving again would count the stock twice.', { date: esc(seen.date) })}</p>` : ''}
       <p class="tiny">${t('Lines marked ⚠ or ✗: pick the right product once — next time the app remembers it.')}</p>
       <div class="list" style="max-height:52vh;overflow:auto">${lines.map((l, i) => `<div class="pmap" data-i="${i}"><div class="nm"><b>${esc(l.desc)}</b><small>${fmt(l.qty)} ${esc(l.unit || 'ctn')} · <span class="bd">${badge(l.status)}</span></small></div><select>${opts(l.pid)}</select></div>`).join('')}</div>
       <div class="acts"><button class="btn" data-close>${t('Cancel')}</button><button class="btn primary" id="pfill">${t('Fill the form')}</button></div>`, (el, close) => {
@@ -1517,12 +1566,18 @@
       }); };
     }
     totDraw();
-    const ss = $('#ssave'); if (ss) ss.onclick = () => {
+    const ss = $('#ssave'); if (ss) ss.onclick = async () => {
       if ($$('#sfl input.bad').length) return toast(t('A number in a red box is wrong'));
       e.date = $('#sdt').value; if (!opening) { e.company = $('#sco').value.trim(); e.billNo = $('#sbn').value.trim(); }
       if (!e.date) return toast(t('Enter the date'));
       if (!opening && !e.company) return toast(t('Enter the company name'));
       if (!Object.keys(e.sku).length) return toast(t('Fill at least one line'));
+      if (!opening && e.billNo) {
+        ss.disabled = true;
+        const hit = await findStockInBill(e.billNo, e.company, e.id);
+        ss.disabled = false;
+        if (hit) return billDoneSheet(e.billNo, hit);
+      }
       A.write('saveStockIn', { stockIn: { id: e.id, date: e.date, kind: e.kind, company: opening ? '' : e.company, billNo: e.billNo || '', sku: e.sku } }, `${t('Stock in')} ${opening ? t('Opening stock') : e.company} ${e.date}`);
       toast(t('Saved')); go('stockin', { ym: e.date.slice(0, 7) });
     };
@@ -1564,14 +1619,41 @@
     const fl = flavourList($('#lfl'), { products: prods, qty, locked, onlyFilled: Object.keys(qty).length > 0, onChange: totDraw,
       info: p => `₹${fmt(p.mrp)} · ${p.pkg}/ctn · ${t('stock')} ${left[p.id] !== undefined ? ctnTxt(left[p.id], p.pkg) : '—'}` });
     totDraw();
+    // godown stock this entry may use = server stock + what this salesman/day already had saved + stock-in still waiting to sync
+    const avail = id => {
+      const p = S.prodById[id]; if (!p) return Infinity;
+      const pcsOf = q => q ? C.num(q.c) * (+p.pkg || 0) + C.num(q.p) : 0;
+      const savedHere = (((m.loading || []).find(r => r.date === date && r.sid === sid) || {}).data || {}).sku || {};
+      const pendingIn = qOps('saveStockIn').reduce((a, o) => a + pcsOf(((o.payload.stockIn || {}).sku || {})[id]), 0);
+      return (left[id] || 0) + pcsOf(savedHere[id]) + pendingIn;
+    };
+    const short = () => Object.keys(qty).map(id => {
+      const p = S.prodById[id]; if (!p) return null;
+      const want = C.num(qty[id].c) * (+p.pkg || 0) + C.num(qty[id].p), have = avail(id);
+      return want > 0 && want > have + 0.001 ? { p, want, have } : null;
+    }).filter(Boolean);
     const save = next => {
       if ($$('#lfl input.bad').length) return toast(t('A number in a red box is wrong'));
+      const over = short();
+      if (over.length && !next.force) {
+        const master = (m.master && m.master.master) || S.master || {};
+        const blocked = ((master.rules && master.rules.overStock) === 'block') && !isBoss();
+        return sheet(`<h3>${t('Not enough stock in the godown')}</h3>
+          <p class="muted">${t('{n} products are loaded more than the godown has:', { n: over.length })}</p>
+          <div class="list" style="max-height:40vh;overflow:auto">${over.map(x => `<div class="kv"><span>${esc(x.p.name)}</span><b class="neg">${ctnTxt(x.want, x.p.pkg)} / ${ctnTxt(Math.max(0, x.have), x.p.pkg)}</b></div>`).join('')}</div>
+          <p class="tiny">${t('Loading / in godown. Maybe the company bill is not entered in Stock in yet, or a number is wrong.')}</p>
+          ${blocked ? `<p class="banner red">${t('The admin has stopped loading more than stock. Enter the stock in first, or ask the admin.')}</p>` : ''}
+          <div class="acts"><button class="btn primary" data-close>${t('Go back and fix')}</button>${blocked ? '' : `<button class="btn" id="lforce">${t('Save anyway')}</button>`}</div>`, (el, close) => {
+          const f = $('#lforce', el); if (f) f.onclick = () => { close(); save({ next: next.next, force: true }); };
+        });
+      }
+      next = next.next;
       A.write('saveLoading', { date, sid, sku: qty }, `${t('Loading')} ${smName(sid)} ${date}`);
       toast(Object.keys(qty).length ? t('Loading saved') : t('Loading cleared'));
       const i = sms.findIndex(x => x.id === sid);
       go('loading', { date, sid: next && i < sms.length - 1 ? sms[i + 1].id : sid });
     };
-    $('#lsave').onclick = () => save(false); $('#lnext').onclick = () => save(true);
+    $('#lsave').onclick = () => save({ next: false }); $('#lnext').onclick = () => save({ next: true });
     $('#lcopy').onclick = async () => {
       const prev = addDays(date, -1);
       const pm = prev.slice(0, 7) === ym ? m : await bossMonth(prev.slice(0, 7), true);
