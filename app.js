@@ -1037,10 +1037,9 @@
   }
   function ruleCard(master, ym) {
     const box = $('#ruleCard'); if (!box) return;
-    const cur = (master.rules && master.rules.overStock) || 'warn';
+    const cur = (master.rules && master.rules.overStock) || 'block';
     box.innerHTML = `<h3>${t('Loading more than godown stock')}</h3>
-      <label class="f"><select id="rost"><option value="warn" ${cur === 'warn' ? 'selected' : ''}>${t('Warn, but allow saving')}</option><option value="block" ${cur === 'block' ? 'selected' : ''}>${t('Stop the godown keeper (admin / manager can still save)')}</option></select></label>
-      <p class="tiny">${t('Turn on "Stop" only after the opening stock and every company bill are entered in Stock in — otherwise correct loadings get stopped too.')}</p>`;
+      <label class="f"><select id="rost"><option value="block" ${cur === 'block' ? 'selected' : ''}>${t('Stop — load only what is in the godown')}</option><option value="warn" ${cur === 'warn' ? 'selected' : ''}>${t('Only warn (emergency, e.g. bill not entered yet)')}</option></select></label>`;
     $('#rost').onchange = async e => {
       master.rules = Object.assign({}, master.rules, { overStock: e.target.value });
       try { await A.call('saveMaster', { ym, master }); if (ym === S.ym) S.master = master; S.months = {}; toast(t('Saved')); } catch (err) { toast(errMsg(err)); }
@@ -1667,17 +1666,20 @@
       const want = C.num(qty[id].c) * (+p.pkg || 0) + C.num(qty[id].p), have = avail(id);
       return want > 0 && want > have + 0.001 ? { p, want, have } : null;
     }).filter(Boolean);
-    const save = next => {
+    const save = async next => {
       if ($$('#lfl input.bad').length) return toast(t('A number in a red box is wrong'));
-      const over = short();
+      let over = short();
+      if (over.length && !next.force) {        // check once more against the server's latest stock before stopping
+        try { const fresh = await A.read('stock', {}, 'stock', { fresh: true }); Object.keys(left).forEach(k => delete left[k]); fresh.forEach(x => { left[x.pid] = x.left; }); over = short(); } catch (e) { }
+      }
       if (over.length && !next.force) {
         const master = (m.master && m.master.master) || S.master || {};
-        const blocked = ((master.rules && master.rules.overStock) === 'block') && !isBoss();
+        const blocked = ((master.rules && master.rules.overStock) || 'block') === 'block';
         return sheet(`<h3>${t('Not enough stock in the godown')}</h3>
           <p class="muted">${t('{n} products are loaded more than the godown has:', { n: over.length })}</p>
           <div class="list" style="max-height:40vh;overflow:auto">${over.map(x => `<div class="kv"><span>${esc(x.p.name)}</span><b class="neg">${ctnTxt(x.want, x.p.pkg)} / ${ctnTxt(Math.max(0, x.have), x.p.pkg)}</b></div>`).join('')}</div>
           <p class="tiny">${t('Loading / in godown. Maybe the company bill is not entered in Stock in yet, or a number is wrong.')}</p>
-          ${blocked ? `<p class="banner red">${t('The admin has stopped loading more than stock. Enter the stock in first, or ask the admin.')}</p>` : ''}
+          ${blocked ? `<p class="banner red">${t('Loading is allowed only from stock in the godown. Enter the company bill first (Purchase bills or Stock in), then load.')}</p>` : ''}
           <div class="acts"><button class="btn primary" data-close>${t('Go back and fix')}</button>${blocked ? '' : `<button class="btn" id="lforce">${t('Save anyway')}</button>`}</div>`, (el, close) => {
           const f = $('#lforce', el); if (f) f.onclick = () => { close(); save({ next: next.next, force: true }); };
         });

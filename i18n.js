@@ -532,6 +532,9 @@
     'Nothing added — no line had a product': 'Kuch add nahi hua — kisi line ka product nahi mila',
     'Added to godown stock: {c} ctn, {n} lines{s}': 'Godown stock me add ho gaya: {c} ctn, {n} line{s}',
     '{k} of {n} lines are new to the app. Pick their product once — the other lines are added as they are, and next time these too go in by themselves.': '{n} me se {k} line app ke liye nayi hai. Inka product ek baar chuno — baaki line seedhe add ho jayengi, aur agli baar ye bhi apne aap jayengi.',
+    'Loading is allowed only from stock in the godown. Enter the company bill first (Purchase bills or Stock in), then load.': 'Loading sirf godown ke stock se hogi. Pehle company ka bill daalo (Purchase bills ya Stock in), phir loading karo.',
+    'Stop — load only what is in the godown': 'Rok do — sirf godown me jitna stock hai utni loading',
+    'Only warn (emergency, e.g. bill not entered yet)': 'Sirf chetavni (emergency, jaise bill abhi daala nahi)',
     /* ---- settings ---- */
     'Each phone remembers its own language.': 'Har phone apni bhasha yaad rakhta hai.',
     'Excel for the CA': 'CA ke liye Excel',
