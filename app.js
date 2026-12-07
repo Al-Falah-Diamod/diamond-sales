@@ -1555,6 +1555,7 @@
       ${locked ? `<div class="banner">${t('Approved — only the manager can change it')}</div>` : ''}
       ${L && !L.sku && oldCtn(L) ? `<div class="banner">${t('This day was filled the old way (register columns, {n} ctn). Saving here replaces it with flavour-wise loading.', { n: fmt(oldCtn(L)) })}</div>` : ''}
       ${L && L.unmapped && L.unmapped.length && isBoss() ? `<div class="banner red">${t('{n} products have no register column, so their value is not in the account: {list}', { n: L.unmapped.length, list: esc(L.unmapped.slice(0, 6).join(', ')) })}</div>` : ''}
+      ${!stock.some(x => x.inP) && !qOps('saveStockIn').length ? `<div class="banner">${t('No company stock is entered in the godown yet, so stock shows "—". Enter the company bill in the "Stock in" tab (Maal aaya) — a bill saved only in "Purchase bills" is not added to godown stock.')}</div>` : ''}
       <div class="card" id="lfl"></div>
       <div class="card totalbar"><div class="kv tot" style="margin-top:0;border-top:0"><span>${esc(smName(sid))}</span><b id="ltot"></b></div>
         <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="lcopy" ${locked ? 'disabled' : ''}>${t('Same as previous day')}</button><button class="btn" id="lsave" ${locked ? 'disabled' : ''}>${t('Save')}</button><button class="btn primary" id="lnext" ${locked ? 'disabled' : ''}>${t('Save & next salesman')}</button></div></div>`;

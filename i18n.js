@@ -511,6 +511,7 @@
     'Invoice name': 'Invoice pe naam',
     'Name, MRP, HSN and GST % printed on the salesman tax invoice, one line per register column. Rates come from "Products & rates".': 'Salesman ke tax invoice pe chhapne wala naam, MRP, HSN aur GST % — register ke har column ki ek line. Rate "Products & rates" se aata hai.',
     'GST % looks wrong': 'GST % galat lag raha hai',
+    'No company stock is entered in the godown yet, so stock shows "—". Enter the company bill in the "Stock in" tab (Maal aaya) — a bill saved only in "Purchase bills" is not added to godown stock.': 'Godown me abhi company ka koi maal (Stock in) entry nahi hai, isliye stock "—" dikh raha hai. Company ka bill "Stock in" (Maal aaya) tab me daalo — sirf "Purchase bills" me daala bill godown stock me nahi judta.',
     /* ---- settings ---- */
     'Each phone remembers its own language.': 'Har phone apni bhasha yaad rakhta hai.',
     'Excel for the CA': 'CA ke liye Excel',
