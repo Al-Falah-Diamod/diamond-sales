@@ -298,7 +298,7 @@
     ['loading', 'Loading', '<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
     ['evening', 'Evening', '<path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="1.8"/>'],
     ['stock', 'Stock', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="1.8"/>']];
-  const BOSS_TABS = [['dash', 'Dashboard'], ['loading', 'Loading'], ['evening', 'Godown entry'], ['stockin', 'Stock in'], ['stock', 'Stock'], ['sheet', 'Salesman sheet'], ['bills', 'Bills'], ['shops', 'Shops'], ['purchase', 'Purchase bills'], ['reports', 'Reports'], ['settings', 'Settings']];
+  const BOSS_TABS = [['dash', 'Dashboard'], ['loading', 'Loading'], ['evening', 'Godown entry'], ['stockin', 'Stock in'], ['stock', 'Stock'], ['sheet', 'Salesman sheet'], ['bills', 'Bills'], ['shops', 'Shops'], ['purchase', 'Purchase bills'], ['bank', 'Cash & Bank'], ['reports', 'Reports'], ['settings', 'Settings']];
   function renderShell() {
     const boss = isBoss();
     app.innerHTML = `<header class="top"><div class="brand"><b>${esc(BRAND)}</b><span>${esc(S.user ? S.user.name : '')} · ${esc(S.user ? roleTxt(S.user.role) : '')}</span></div>
@@ -1799,6 +1799,142 @@
   };
 
   /* ---- 5. reports for admin: damage, cheques, GPay, expense & claims ---- */
+  /* ---------------- Cash & Bank (admin / manager) ----------------
+     Money the godown keeper collects (cash, each cheque, each GPay) shows here day by day;
+     the admin decides which bank each part goes to, and can withdraw or adjust any account. */
+  BOSS.bank = async function () {
+    const v = $('#view'), tok = navTok;
+    const date = S.opts.date || S.bankDate || S.date; S.bankDate = date;
+    v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Cash & Bank')}</h2><span class="sp"></span><button class="btn sm" id="bp">‹</button><input type="date" id="bd" value="${date}" style="width:auto"><button class="btn sm" id="bn">›</button></div><div id="bb"><p class="tiny">${t('Loading…')}</p></div></div>`;
+    $('#bp').onclick = () => go('bank', { date: addDays(date, -1) }); $('#bn').onclick = () => go('bank', { date: addDays(date, 1) });
+    $('#bd').onchange = e => e.target.value && go('bank', { date: e.target.value });
+    if (S.apiVersion && verLess(S.apiVersion, '1.5.0')) { $('#bb').innerHTML = `<div class="banner red">${t('Cash & Bank needs the new server code. Paste Code.gs 1.5.0 in Apps Script and deploy a New version.')}</div>`; return; }
+    let cb;
+    try { cb = await A.read('cashbook', {}, 'cashbook'); } catch (e) { if (tok === navTok) $('#bb').innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; return; }
+    if (tok !== navTok) return;
+    const n2 = x => fmt(x, 2), dd = iso => iso ? iso.slice(8) + '-' + iso.slice(5, 7) : '';
+    const accs = cb.accounts || [], cash = accs.find(a => a.id === 'CASH'), banks = accs.filter(a => a.id !== 'CASH');
+    const live = banks.filter(a => a.active);
+    const tx = cb.tx || [], coll = cb.coll || [];
+    const used = {}; tx.forEach(x => { if (x.ref) used[x.ref] = x; });
+    const start = cash && cash.openDate || cb.from;
+    // balances
+    const bal = {}; accs.forEach(a => { bal[a.id] = a.opening; });
+    bal.CASH = (cash ? cash.opening : 0) + coll.filter(c => c.date >= start).reduce((s, c) => s + c.cash, 0);
+    tx.forEach(x => {
+      if (x.kind === 'adjust') bal[x.account] = (bal[x.account] || 0) + x.amount;
+      else if (x.kind === 'withdraw') { bal[x.account] = (bal[x.account] || 0) - x.amount; bal.CASH += x.amount; }
+      else { bal[x.account] = (bal[x.account] || 0) + x.amount; if (x.kind === 'dep_cash') bal.CASH -= x.amount; }
+    });
+    const accName = id => id === 'CASH' ? t('Cash in hand') : ((accs.find(a => a.id === id) || {}).name || '?');
+    // the day's collection
+    const day = coll.filter(c => c.date === date);
+    const sumL = arr => arr.reduce((s, l) => s + l.amt, 0);
+    const dT = day.reduce((a, c) => { a.cash += c.cash; a.q += sumL(c.cheques); a.g += sumL(c.gpay); return a; }, { cash: 0, q: 0, g: 0 });
+    // cheques / GPay lines not yet put in a bank (from the start date), and those put in on this date
+    const lines = kind => coll.filter(c => c.date >= start).flatMap(c => (kind === 'q' ? c.cheques : c.gpay).map(l => Object.assign({ ref: `${c.date}|${c.sid}|${kind}|${l.i}`, cdate: c.date, name: c.name }, l)));
+    const pendQ = lines('q').filter(l => !used[l.ref]), pendG = lines('g').filter(l => !used[l.ref]);
+    const lastBank = k => { const id = LS.get('df_bank_' + k, ''); return live.some(b => b.id === id) ? id : (live[0] || {}).id; };
+    const bankSel = (k, cls) => `<select class="${cls}" style="width:auto;padding:6px">${live.map(b => `<option value="${b.id}" ${b.id === lastBank(k) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>`;
+    const pendRow = (l, k) => `<div class="kv bline" data-ref="${esc(l.ref)}"><span><b>${esc(l.name)}</b> · ${dd(l.cdate)}${l.no ? ' · ' + t('No.') + ' ' + esc(l.no) : ''}${l.date && k === 'q' ? ' · ' + t('cheque date') + ' ' + dd(l.date) : ''}</span><span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><b>${money(l.amt)}</b>${live.length ? bankSel(k, 'bsel') + `<button class="btn sm primary" data-put="${k}">${t('Put in bank')}</button>` : ''}</span></div>`;
+    const KIND = { dep_cash: t('Cash deposited'), dep_cheque: t('Cheque deposited'), dep_gpay: t('GPay received'), withdraw: t('Withdrawn to cash'), adjust: t('Adjustment') };
+    const filt = S.bankFilter || '';
+    const txShown = tx.filter(x => !filt || x.account === filt || (filt === 'CASH' && (x.kind === 'dep_cash' || x.kind === 'withdraw'))).slice(-60).reverse();
+    const setup = !cash || !banks.length;
+    $('#bb').innerHTML = `
+      ${setup ? `<div class="banner">${t('First time: set the cash in hand on the start date, and add your bank accounts (name and balance on that date).')}</div>` : ''}
+      <div class="card"><h3>${t('Balances')} <span class="sp"></span><button class="btn sm" id="bacc">⚙ ${t('Accounts')}</button></h3>
+        <div class="kv"><span>💵 <b>${t('Cash in hand')}</b>${cash ? '' : ' <span class="tiny neg">(' + t('not set') + ')</span>'}</span><span style="display:flex;gap:6px;align-items:center"><b class="${bal.CASH < 0 ? 'neg' : ''}">${money(r2(bal.CASH))}</b><button class="btn sm" data-adj="CASH">± ${t('Adjust')}</button></span></div>
+        ${banks.map(b => `<div class="kv ${b.active ? '' : 'muted'}"><span>🏦 <b>${esc(b.name)}</b>${b.active ? '' : ' (' + t('closed') + ')'}</span><span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><b class="${bal[b.id] < 0 ? 'neg' : ''}">${money(r2(bal[b.id] || 0))}</b>${b.active ? `<button class="btn sm" data-wd="${b.id}">↩ ${t('Withdraw')}</button><button class="btn sm" data-adj="${b.id}">± ${t('Adjust')}</button>` : ''}</span></div>`).join('')}
+        ${!banks.length ? `<p class="tiny">${t('No bank account yet.')}</p>` : ''}
+      </div>
+      <div class="card"><h3>${t('Collection on {d}', { d: dd(date) })}</h3>
+        ${day.length ? `<div class="tw"><table class="g"><thead><tr><th style="text-align:left">${t('Salesman')}</th><th>${t('Cash')}</th><th>${t('Cheque')}</th><th>GPay</th></tr></thead><tbody>
+          ${day.map(c => `<tr><td class="l">${esc(c.name)}</td><td class="n">${c.cash ? n2(c.cash) : ''}</td><td class="n">${c.cheques.length ? n2(sumL(c.cheques)) + (c.cheques.length > 1 ? ' (' + c.cheques.length + ')' : '') : ''}</td><td class="n">${c.gpay.length ? n2(sumL(c.gpay)) : ''}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td class="l">${t('Total')}</td><td class="n">${n2(dT.cash)}</td><td class="n">${n2(dT.q)}</td><td class="n">${n2(dT.g)}</td></tr></tfoot></table></div>
+          <div class="kv tot"><span>${t('Total collected')}</span><b>${money(r2(dT.cash + dT.q + dT.g))}</b></div>` : `<p class="muted">${t('The godown has not entered any money for this day.')}</p>`}
+      </div>
+      <div class="card"><h3>💵 ${t('Cash in hand → bank')}</h3>
+        <div class="kv"><span>${t('Cash in hand now')}</span><b>${money(r2(bal.CASH))}</b></div>
+        ${live.length ? `<button class="btn primary" id="bdep">${t('Deposit cash in a bank')}</button>` : `<p class="tiny">${t('Add a bank account first.')}</p>`}
+      </div>
+      <div class="card"><h3>🧾 ${t('Cheques not yet in a bank')} (${pendQ.length})</h3>${pendQ.map(l => pendRow(l, 'q')).join('') || `<p class="muted">${t('All cheques are put in a bank.')}</p>`}</div>
+      <div class="card"><h3>📱 ${t('GPay not yet assigned to a bank')} (${pendG.length})</h3>${pendG.map(l => pendRow(l, 'g')).join('') || `<p class="muted">${t('All GPay is assigned.')}</p>`}</div>
+      <div class="card"><h3>${t('Entries')} <span class="sp"></span><select id="bfil" style="width:auto;padding:6px"><option value="">${t('All accounts')}</option>${accs.map(a => `<option value="${a.id}" ${filt === a.id ? 'selected' : ''}>${esc(accName(a.id))}</option>`).join('')}</select></h3>
+        ${txShown.map(x => `<div class="kv"><span>${dd(x.date)} · <b>${esc(KIND[x.kind] || x.kind)}</b> · ${esc(accName(x.account))}${x.note ? ' · ' + esc(x.note) : ''}${x.ref ? ' · ' + esc(((coll.find(c => x.ref.startsWith(c.date + '|' + c.sid + '|')) || {}).name) || '') + ' (' + dd(x.ref.split('|')[0]) + ')' : ''}</span><span style="display:flex;gap:6px;align-items:center"><b class="${x.kind === 'withdraw' || x.amount < 0 ? 'neg' : ''}">${money(x.kind === 'withdraw' ? -x.amount : x.amount)}</b><button class="btn sm" data-del="${x.id}" title="${t('Delete')}">✕</button></span></div>`).join('') || `<p class="muted">${t('No entries yet.')}</p>`}
+      </div>`;
+    const save = async (txo, msg) => {
+      try { await A.call('saveBankTx', { tx: txo }); toast(msg || t('Saved')); go('bank', { date }); } catch (e) { toast(errMsg(e), 5000); }
+    };
+    // put one cheque / GPay line in a bank
+    $$('#bb [data-put]').forEach(btn => btn.onclick = () => {
+      const row = btn.closest('.bline'), k = btn.dataset.put, ref = row.dataset.ref, bank = $('.bsel', row).value;
+      const l = (k === 'q' ? pendQ : pendG).find(x => x.ref === ref); if (!l || !bank) return;
+      LS.set('df_bank_' + k, bank); btn.disabled = true;
+      save({ date: k === 'q' ? date : l.cdate, account: bank, kind: k === 'q' ? 'dep_cheque' : 'dep_gpay', amount: String(l.amt), ref }, t('{a} put in {b}', { a: money(l.amt), b: accName(bank) }));
+    });
+    // cash → bank, bank → cash, adjust
+    const amtSheet = (title, opts, onOk) => sheet(`<h3>${title}</h3>
+        ${opts.bank ? `<label class="f">${t('Bank')}<select id="xa">${live.map(b => `<option value="${b.id}" ${b.id === opts.bank ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
+        <label class="f">${opts.signed ? t('Amount (+ adds, − takes away)') : t('Amount ₹')}<input id="xm" inputmode="decimal" value="${esc(opts.amount || '')}"></label>
+        <label class="f">${t('Date')}<input id="xd" type="date" value="${date}"></label>
+        <label class="f">${t('Note')}${opts.signed ? ' *' : ''}<input id="xn" placeholder="${esc(opts.ph || '')}"></label>
+        ${opts.hint ? `<p class="tiny">${opts.hint}</p>` : ''}
+        <div class="acts"><button class="btn" data-close>${t('Cancel')}</button><button class="btn primary" id="xok">${t('Save')}</button></div>`, (el, close) => {
+        $('#xok', el).onclick = () => {
+          const amount = $('#xm', el).value.trim().replace(/,/g, ''), n = C.num(amount);
+          if (opts.signed ? !n : !(n > 0)) return toast(t('Enter the amount'));
+          if (opts.signed && !$('#xn', el).value.trim()) return toast(t('Write what the adjustment is for'));
+          close(); onOk({ amount, date: $('#xd', el).value || date, note: $('#xn', el).value.trim(), bank: opts.bank ? $('#xa', el).value : null });
+        };
+      });
+    const dep = $('#bdep'); if (dep) dep.onclick = () => amtSheet(t('Deposit cash in a bank'), { bank: lastBank('c'), amount: bal.CASH > 0 ? String(r2(bal.CASH)) : '', hint: t('Cash in hand now: {a}', { a: money(r2(bal.CASH)) }) }, r => {
+      if (C.num(r.amount) > bal.CASH + 0.005) toast(t('Note: this is more than the cash in hand ({a}).', { a: money(r2(bal.CASH)) }), 5000);
+      LS.set('df_bank_c', r.bank); save({ date: r.date, account: r.bank, kind: 'dep_cash', amount: r.amount, note: r.note }, t('{a} put in {b}', { a: money(C.num(r.amount)), b: accName(r.bank) }));
+    });
+    $$('#bb [data-wd]').forEach(b => b.onclick = () => amtSheet(t('Withdraw from {b} to cash in hand', { b: accName(b.dataset.wd) }), { ph: t('e.g. ATM, self cheque') }, r => save({ date: r.date, account: b.dataset.wd, kind: 'withdraw', amount: r.amount, note: r.note })));
+    $$('#bb [data-adj]').forEach(b => b.onclick = () => amtSheet(t('Adjust {b}', { b: accName(b.dataset.adj) }), { signed: true, ph: t('e.g. bank charges, paid to company, salary') }, r => save({ date: r.date, account: b.dataset.adj, kind: 'adjust', amount: r.amount, note: r.note })));
+    $$('#bb [data-del]').forEach(b => b.onclick = async () => {
+      const x = tx.find(y => y.id === b.dataset.del); if (!x) return;
+      sheet(`<h3>${t('Delete this entry?')}</h3><p>${dd(x.date)} · ${esc(KIND[x.kind] || '')} · ${esc(accName(x.account))} · <b>${money(x.amount)}</b></p>
+        <div class="acts"><button class="btn" data-close>${t('Cancel')}</button><button class="btn danger" id="xdel">${t('Delete')}</button></div>`, (el, close) => {
+        $('#xdel', el).onclick = async () => { close(); try { await A.call('deleteBankTx', { id: x.id }); toast(t('Deleted')); go('bank', { date }); } catch (e) { toast(errMsg(e)); } };
+      });
+    });
+    $('#bfil').onchange = e => { S.bankFilter = e.target.value; go('bank', { date }); };
+    // accounts: cash opening + bank accounts
+    $('#bacc').onclick = () => {
+      const rows = [cash || { id: 'CASH', name: t('Cash in hand'), opening: '', openDate: date, active: true }].concat(banks);
+      sheet(`<h3>${t('Accounts')}</h3>
+        <p class="tiny">${t('Balance on the start date. Collections from that date onward are counted.')}</p>
+        <div id="xacc">${rows.map((a, i) => `<div class="card" data-i="${i}" style="padding:10px;margin:8px 0">
+          <label class="f">${a.id === 'CASH' ? '💵 ' + t('Cash in hand') : t('Bank name')}${a.id === 'CASH' ? '' : `<input data-k="name" value="${esc(a.name || '')}" placeholder="BOI Current">`}</label>
+          <div class="grid2"><label class="f">${t('Opening balance ₹')}<input data-k="opening" inputmode="decimal" value="${esc(String(a.opening ?? ''))}"></label><label class="f">${t('On date')}<input data-k="openDate" type="date" value="${esc(a.openDate || date)}"></label></div>
+          ${a.id !== 'CASH' && a.id ? `<label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" style="width:auto" data-k="active" ${a.active ? 'checked' : ''}> ${t('In use')}</label>` : ''}</div>`).join('')}</div>
+        <button class="btn" id="xadd">+ ${t('Add bank account')}</button>
+        <div class="acts"><button class="btn" data-close>${t('Close')}</button><button class="btn primary" id="xsave">${t('Save')}</button></div>`, (el, close) => {
+        $('#xadd', el).onclick = () => {
+          const i = rows.length; rows.push({ id: '', name: '', opening: '', openDate: (cash && cash.openDate) || date, active: true });
+          $('#xacc', el).insertAdjacentHTML('beforeend', `<div class="card" data-i="${i}" style="padding:10px;margin:8px 0"><label class="f">${t('Bank name')}<input data-k="name" placeholder="BOI Current"></label>
+            <div class="grid2"><label class="f">${t('Opening balance ₹')}<input data-k="opening" inputmode="decimal"></label><label class="f">${t('On date')}<input data-k="openDate" type="date" value="${rows[i].openDate}"></label></div></div>`);
+          $(`#xacc [data-i="${i}"] [data-k=name]`, el).focus();
+        };
+        $('#xsave', el).onclick = async () => {
+          const out = [];
+          $$('#xacc [data-i]', el).forEach(card => {
+            const a = Object.assign({}, rows[+card.dataset.i]);
+            $$('[data-k]', card).forEach(inp => { a[inp.dataset.k] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); });
+            if (a.id !== 'CASH' && !a.name) return;                    // empty new line
+            out.push(a);
+          });
+          $('#xsave', el).disabled = true;
+          try { for (const a of out) await A.call('saveAccount', { account: { id: a.id, name: a.name, opening: String(a.opening || '0').replace(/,/g, ''), openDate: a.openDate, active: a.active !== false } }); close(); toast(t('Saved')); go('bank', { date }); }
+          catch (e) { $('#xsave', el).disabled = false; toast(errMsg(e), 5000); }
+        };
+      });
+    };
+  };
+
   BOSS.reports = async function () {
     const v = $('#view'), tok = navTok;
     const ym = S.opts.ym || S.date.slice(0, 7), tab = S.opts.tab || 'damage';

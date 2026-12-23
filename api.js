@@ -65,7 +65,7 @@
      the server's answer (Google takes 2–4 s) comes in the background and the screen
      redraws only if something changed. After any save the saved copies are marked old,
      so the next read waits for the server and never shows pre-save numbers. */
-  const READS = { ping: 1, loginList: 1, boot: 1, month: 1, bills: 1, payments: 1, shops: 1, shopLedger: 1, purchases: 1, purchaseTemplates: 1, users: 1, me: 1, products: 1, stockIns: 1, stock: 1, monthChain: 1, usage: 1 };
+  const READS = { ping: 1, loginList: 1, boot: 1, month: 1, bills: 1, payments: 1, shops: 1, shopLedger: 1, purchases: 1, purchaseTemplates: 1, users: 1, me: 1, products: 1, stockIns: 1, stock: 1, monthChain: 1, usage: 1, cashbook: 1 };
   const SWR_MAX_AGE = 12 * 3600e3, SWR_QUIET = 20e3;
   const inflight = {};
   function invalidateCaches() {
