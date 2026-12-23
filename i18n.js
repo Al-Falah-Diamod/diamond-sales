@@ -535,6 +535,8 @@
     'Loading is allowed only from stock in the godown. Enter the company bill first (Purchase bills or Stock in), then load.': 'Loading sirf godown ke stock se hogi. Pehle company ka bill daalo (Purchase bills ya Stock in), phir loading karo.',
     'Stop — load only what is in the godown': 'Rok do — sirf godown me jitna stock hai utni loading',
     'Only warn (emergency, e.g. bill not entered yet)': 'Sirf chetavni (emergency, jaise bill abhi daala nahi)',
+    'Write the rupee value of the stock the salesman brought back. It stays with him and is added to tomorrow as PRS.': 'Salesman jo maal wapas laaya uska ₹ amount likho. Maal uske paas hi rehta hai aur kal PRS me judta hai.',
+    'The server code is old — ask the admin to deploy Code.gs 1.4.6, then save the return.': 'Server ka code purana hai — admin Code.gs 1.4.6 deploy kare, phir return save karo.',
     /* ---- settings ---- */
     'Each phone remembers its own language.': 'Har phone apni bhasha yaad rakhta hai.',
     'Excel for the CA': 'CA ke liye Excel',

@@ -1693,31 +1693,23 @@
     v.innerHTML = `<div class="view"><div class="bar"><h2 style="margin:0">${t('Evening')}</h2><span class="sp"></span><button class="btn sm" id="ep">‹</button><input type="date" id="ed" value="${date}" style="width:auto"><button class="btn sm" id="en">›</button></div><div id="eb"><p class="tiny">${t('Loading…')}</p></div></div>`;
     $('#ep').onclick = () => go('evening', { date: addDays(date, -1) }); $('#en').onclick = () => go('evening', { date: addDays(date, 1) });
     $('#ed').onchange = e => e.target.value && go('evening', { date: e.target.value });
-    const [m, prods] = await Promise.all([bossMonth(ym, true), loadProducts()]);
+    const m = await bossMonth(ym, true);
     if (tok !== navTok) return;
-    const master = (m.master && m.master.master) || S.master || C.defaultMaster();
     const sms = S.salesmen || [];
     if (!sms.length) { $('#eb').innerHTML = `<div class="banner">${t('Add salesmen first in Settings → Users.')}</div>`; return; }
     const sid = S.eveSid = [S.opts.sid, S.eveSid].find(id => id && sms.some(x => x.id === id)) || (sms.find(x => loadingFor(m, date, x.id)) || sms[0]).id;
     const statusOf = id => ((m.daily || []).find(d => d.date === date && d.sid === id) || {}).status;
     const locked = statusOf(sid) === 'approved' && !isBoss();
-    const L = loadingFor(m, date, sid), G = godownFor(m, date, sid);
+    const G = godownFor(m, date, sid);
     const old = G && G.v !== 2;
-    const ret = {}; (G && G.v === 2 ? G.ret || [] : []).forEach(x => { ret[x.pid] = { c: x.rc || '', p: x.rp || '' }; });
-    // return can be entered product-wise or as one ₹ total
-    let retAmt = G && G.v === 2 && G.retAmount ? String(G.retAmount) : '';
-    let retMode = Object.keys(ret).length ? 'items' : retAmt ? 'total' : LS.get('df_retmode', 'items');
+    // return is entered only as one ₹ amount (an older product-wise entry opens with its value)
+    let retAmt = G && G.v === 2 && G.retAmount ? String(G.retAmount) : (G && G.v === 2 && G.rtn ? String(G.rtn) : '');
     const rates = LS.get('df_dmgrate', {});
     const dmg = DMG_CATS.map(d => { const g = (G && G.v === 2 ? G.dmg || [] : []).find(x => x.cat === d.cat) || {}; return { cat: d.cat, label: d.label, name: g.name || (rates['n' + d.cat] || ''), rate: g.rate ?? (rates[d.cat] ?? ''), pcs: g.pcs || '' }; });
     const M0 = (G && G.v === 2 && G.money) || {};
     const mo = { cash: M0.cash ? String(M0.cash) : '', cheques: clone(M0.cheques || []), gpay: clone(M0.gpayList || M0.gpay || []), tempo: M0.tempo ? String(M0.tempo) : '', other: M0.other ? String(M0.other) : '', claims: M0.claims ? String(M0.claims) : '' };
     if (!Array.isArray(mo.gpay)) mo.gpay = [];
     let note = (G && G.note) || '';
-    const sent = L && L.sku ? L.sku : {};
-    const prevD = addDays(date, -1);              // yesterday's return is still in the salesman's van today
-    let pm = m; if (prevD.slice(0, 7) !== ym) { try { pm = await bossMonth(prevD.slice(0, 7), false); } catch (e) { pm = { godown: [] }; } }
-    if (tok !== navTok) return;
-    const PG = godownFor(pm, prevD, sid), carried = {}; ((PG && PG.v === 2 && PG.ret) || []).forEach(x => { carried[x.pid] = { c: x.rc, p: x.rp }; });
     const sub = id => { const g = godownFor(m, date, id), l = loadingFor(m, date, id); return { done: !!g, txt: g ? '✓ ' + t('Done') : l ? t('Loaded') : t('No loading') }; };
     const D = (k, l) => `<label class="f">${l}<input data-m="${k}" inputmode="decimal" value="${esc(mo[k])}" ${locked ? 'disabled' : ''}></label>`;
     $('#eb').innerHTML = `${smPicker(sms, sid, sub)}
@@ -1725,9 +1717,7 @@
       ${old ? `<div class="banner">${t('This day was entered in the old way. Saving here replaces it.')}</div>` : ''}
       ${G && G.pending ? `<p class="tiny neg">${t('sync pending')}</p>` : ''}
       <div class="card"><h3>1 · ${t('Return (good stock back)')}</h3>
-        <div class="smpick" id="rmode" style="padding-bottom:6px"><button data-rm="items">${t('Product-wise')}</button><button data-rm="total">${t('Only total ₹')}</button></div>
-        <div id="ertot"><label class="f">${t('Total return ₹ (all products together)')}<input id="eret" inputmode="decimal" value="${esc(retAmt)}" ${locked ? 'disabled' : ''}></label><p class="tiny">${t('Quick way: write only the rupee total of the return. Product-wise detail is then not kept for this day.')}</p></div>
-        <div id="erl"></div></div>
+        <div id="ertot"><label class="f">${t('Total return ₹ (all products together)')}<input id="eret" inputmode="decimal" value="${esc(retAmt)}" ${locked ? 'disabled' : ''}></label><p class="tiny">${t('Write the rupee value of the stock the salesman brought back. It stays with him and is added to tomorrow as PRS.')}</p></div></div>
       <div class="card"><h3>2 · ${t('Damage')}</h3>
         <div class="dhead"><span>${t('Category')}</span><span>${t('Rate/pc')}</span><span>Pcs</span><span>₹</span></div>
         <div id="edm">${dmg.map((d, i) => `<div class="drow" data-i="${i}">${d.label ? `<b>${esc(d.label)}</b>` : `<input data-d="name" value="${esc(d.name)}" placeholder="${t('Other {n}', { n: i - 3 })}" ${locked ? 'disabled' : ''}>`}
@@ -1741,36 +1731,22 @@
       <div class="card" id="esum"></div>
       <div class="card totalbar"><div class="acts" style="display:flex;gap:8px;flex-wrap:wrap;margin:0"><button class="btn" id="esave" ${locked ? 'disabled' : ''}>${t('Save')}</button><button class="btn primary" id="enext" ${locked ? 'disabled' : ''}>${t('Save & next salesman')}</button></div></div>`;
     $$('#smp button').forEach(b => b.onclick = () => go('evening', { date, sid: b.dataset.sid }));
-    const rateOfP = p => (p && p.slot >= 0 ? rateOf(master, p.slot) || 0 : 0);
     const sum = () => {
-      let rv = 0, rp = 0, unm = 0;
-      if (retMode === 'total') rv = C.num(retAmt);
-      else Object.keys(ret).forEach(id => { const p = S.prodById[id]; if (!p) return; const n = pcsOf(p, ret[id]); rp += n; rv += n * rateOfP(p); if (!rateOfP(p)) unm++; });
+      const rv = C.num(retAmt);
       let dv = 0, dp = 0; dmg.forEach((d, i) => { const val = C.num(d.rate) * C.num(d.pcs); dv += val; dp += C.num(d.pcs); const el = $(`#edm .drow[data-i="${i}"] .dv`); if (el) el.textContent = val ? fmt(val, 2) : ''; });
       const cq = mo.cheques.reduce((a, l) => a + C.num(l.amt), 0), gp = mo.gpay.reduce((a, l) => a + C.num(l.amt), 0);
       const gPrev = { v: 2, date, sid, rtn: r2(rv), dmgValue: r2(dv), money: { cash: C.num(mo.cash), cheq: cq, gpay: gp, exp: C.num(mo.tempo) + C.num(mo.other), claims: C.num(mo.claims) } };
       const st = buildState([m], { godown: { [date + '|' + sid]: gPrev } });
       const R = C.computeSheet(st, ym, sid).rows.find(r => r.iso === date);
       $('#esum').innerHTML = `<h3>${t('Summary')}</h3>
-        <div class="kv"><span>${t('Return')} (${retMode === 'total' ? t('total') : fmt(rp) + ' pcs'})</span><b>${money(r2(rv))}</b></div><div class="kv"><span>${t('Damage')} (${fmt(dp)} pcs)</span><b>${money(r2(dv))}</b></div>
+        <div class="kv"><span>${t('Return')}</span><b>${money(r2(rv))}</b></div><div class="kv"><span>${t('Damage')} (${fmt(dp)} pcs)</span><b>${money(r2(dv))}</b></div>
         <p class="tiny" style="margin:2px 0 6px">${t('RTN = return ₹ (the stock stays with the salesman and is added to tomorrow\'s amount as PRS). Damage ₹ is deducted through DIFFR.')}</p>
         <div class="kv"><span>${t('Cash')} + ${t('Cheque')} + GPay</span><b>${money(r2(C.num(mo.cash) + cq + gp))}</b></div><div class="kv"><span>${t('Expense')} + ${t('Claims')}</span><b>${money(r2(C.num(mo.tempo) + C.num(mo.other) + C.num(mo.claims)))}</b></div>
         ${R && R.hasAny ? `<div class="kv"><span>${t('Amount (loading − return − damage)')}</span><b>${money(R.amount)}</b></div><div class="kv tot"><span>${t('Short')}</span><b class="${R.short < -0.5 ? 'neg' : 'pos'}">${fmt(R.short)}</b></div><p class="tiny">${t('Credit given / old credit received are not in this — the manager adds them while approving.')}</p>` : ''}
-        ${unm ? `<p class="tiny neg">${t('{n} returned products have no register column — their value is 0 until the admin sets it.', { n: unm })}</p>` : ''}`;
+        `;
     };
-    const keep = id => !!(sent[id] || ret[id] || carried[id]);
-    flavourList($('#erl'), { products: prods, qty: ret, locked, onlyFilled: Object.keys(sent).length > 0 || Object.keys(ret).length > 0 || Object.keys(carried).length > 0, keep, onlyLabel: t('Only what the salesman has'), c1: t('Back ctn'), c2: t('Back pcs'), onChange: sum,
-      empty: t('Nothing loaded today and no return from yesterday. Untick the box to enter a return anyway.'),
-      info: p => [sent[p.id] ? `${t('Went')}: ${ctnTxt(pcsOf(p, sent[p.id]), p.pkg)}` : '', carried[p.id] ? `${t("Yesterday's return")}: ${ctnTxt(pcsOf(p, carried[p.id]), p.pkg)}` : ''].filter(Boolean).join(' · ') || `₹${fmt(p.mrp)} · ${p.pkg}/ctn` });
-    const setMode = mode => {
-      retMode = mode; LS.set('df_retmode', mode);
-      $$('#rmode button').forEach(b => b.classList.toggle('on', b.dataset.rm === mode));
-      $('#ertot').style.display = mode === 'total' ? '' : 'none'; $('#erl').style.display = mode === 'total' ? 'none' : '';
-      sum();
-    };
-    $$('#rmode button').forEach(b => b.onclick = () => { if (!locked) setMode(b.dataset.rm); });
     $('#eret').oninput = e => { retAmt = e.target.value.trim(); markExpr(e.target); sum(); };
-    setMode(retMode);
+    sum();
     $$('#edm .drow').forEach(row => { const d = dmg[+row.dataset.i]; $$('input', row).forEach(inp => inp.oninput = () => { d[inp.dataset.d] = inp.value.trim(); if (inp.dataset.d !== 'name') markExpr(inp); sum(); }); });
     $$('[data-m]').forEach(inp => inp.oninput = () => { mo[inp.dataset.m] = inp.value.trim(); markExpr(inp); sum(); });
     const lines = (box, arr, kind) => {
@@ -1786,12 +1762,12 @@
     sum();
     const save = next => {
       if ($$('#eb input.bad').length) return toast(t('A number in a red box is wrong'));
-      if (retMode === 'total' && C.num(retAmt) && S.apiVersion && verLess(S.apiVersion, '1.4.6')) return toast(t('The server code is old — ask the admin to deploy Code.gs 1.4.6 before using "Only total ₹".'), 5000);
+      if (C.num(retAmt) && S.apiVersion && verLess(S.apiVersion, '1.4.6')) return toast(t('The server code is old — ask the admin to deploy Code.gs 1.4.6, then save the return.'), 5000);
       if (mo.cheques.some(l => C.num(l.amt) && !l.date)) return toast(t('Enter the cheque date'));
       const r = LS.get('df_dmgrate', {}); dmg.forEach(d => { if (d.rate !== '') r[d.cat] = d.rate; if (d.name) r['n' + d.cat] = d.name; }); LS.set('df_dmgrate', r);
       const payload = { date, sid, note,
-        ret: retMode === 'items' ? Object.keys(ret).map(pid => ({ pid, rc: ret[pid].c || '', rp: ret[pid].p || '' })) : [],
-        retAmount: retMode === 'total' ? retAmt : '',
+        ret: [],
+        retAmount: retAmt,
         dmg: dmg.filter(d => C.num(d.pcs)).map(d => ({ cat: d.cat, name: d.label || d.name, rate: d.rate, pcs: d.pcs })),
         money: { cash: mo.cash, cheques: mo.cheques.filter(l => C.num(l.amt)), gpay: mo.gpay.filter(l => C.num(l.amt)), tempo: mo.tempo, other: mo.other, claims: mo.claims } };
       A.write('saveGodown', payload, `${t('Evening')} ${smName(sid)} ${date}`);
